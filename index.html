@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Back Alley</title>
+    <link rel="stylesheet" href="/src/ui.css" />
+  </head>
+  <body>
+    <canvas id="view"></canvas>
+    <div id="hud"></div>
+    <div id="overlay">
+      <div id="overlay-box">
+        <h1>BACK ALLEY</h1>
+        <p id="overlay-status">Loading…</p>
+        <div id="overlay-bar"><div id="overlay-fill"></div></div>
+        <button id="overlay-start" hidden>Click to start</button>
+        <p id="overlay-help" hidden>
+          WASD move · Shift sprint · Space jump · C crouch · LMB fire · RMB aim · R reload · Esc release mouse
+        </p>
+      </div>
+    </div>
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>

@@ -1,0 +1,256 @@
+import * as THREE from 'three';
+import { DEFAULT_QUALITY, DYNAMIC_RES, PLAYER, QUALITY } from './config.js';
+import { loadAssets } from './assets.js';
+import { buildLevel } from './level.js';
+import { createWetness } from './wet.js';
+import { createPipeline } from './renderer.js';
+import { createPhysics, PHYSICS_STEP } from './physics.js';
+import { setupEnvironment } from './environment.js';
+import { createFx } from './fx.js';
+import { createTargets } from './targets.js';
+import { createWeapon } from './weapon.js';
+import { createPlayer } from './player.js';
+import { createInput } from './input.js';
+import { createAudio } from './audio.js';
+import { createHud } from './hud.js';
+
+const element = (id) => document.getElementById(id);
+const canvas = element('view');
+const overlay = element('overlay');
+const status = element('overlay-status');
+const fill = element('overlay-fill');
+const startButton = element('overlay-start');
+const help = element('overlay-help');
+const hudRoot = element('hud');
+
+const nextFrame = () => new Promise((resolve) => requestAnimationFrame(() => resolve()));
+
+// Runtime errors after start-up would otherwise only reach the console, behind a black screen.
+const shownErrors = new Set();
+function showError(message) {
+  const text = String(message);
+  if (shownErrors.has(text)) return;
+  shownErrors.add(text);
+  let banner = element('error-banner');
+  if (!banner) {
+    banner = document.createElement('pre');
+    banner.id = 'error-banner';
+    document.body.appendChild(banner);
+  }
+  banner.textContent = [...shownErrors].slice(-4).join('\n\n');
+}
+window.addEventListener('error', (event) => {
+  showError(`${event.message}\n${event.filename?.split('/').pop() ?? ''}:${event.lineno}:${event.colno}`);
+});
+window.addEventListener('unhandledrejection', (event) => {
+  showError(`Unhandled rejection: ${event.reason?.stack ?? event.reason?.message ?? event.reason}`);
+});
+// three.js reports shader compile failures through the console; put those on screen too.
+for (const level of ['error', 'warn']) {
+  const original = console[level].bind(console);
+  console[level] = (...args) => {
+    original(...args);
+    const text = args.map((value) => (typeof value === 'string' ? value : (value?.stack ?? value?.message ?? String(value)))).join(' ');
+    showError(`${level}: ${text.slice(0, 1500)}`);
+  };
+}
+
+function fail(error) {
+  console.error(error);
+  status.textContent = `Could not start: ${error?.message ?? error}`;
+  status.style.color = '#e0705a';
+}
+
+async function boot() {
+  const assets = await loadAssets((progress) => {
+    fill.style.width = `${Math.round(progress * 100)}%`;
+  });
+  status.textContent = 'Building the alley…';
+  await nextFrame();
+
+  const scene = new THREE.Scene();
+  const camera = new THREE.PerspectiveCamera(72, window.innerWidth / window.innerHeight, 0.05, 300);
+  camera.rotation.order = 'YXZ';
+  scene.add(camera);
+
+  const wetness = createWetness(assets.textures);
+  const level = buildLevel(assets);
+  scene.add(level.root);
+  const patched = new Set();
+  level.root.traverse((object) => {
+    if (!object.isMesh) return;
+    const material = object.material;
+    if (patched.has(material) || material.transparent || material.emissiveIntensity > 1) return;
+    patched.add(material);
+    wetness.apply(material, material === level.ground.material);
+  });
+
+  const pipeline = createPipeline(canvas, scene, camera, wetness);
+  const physics = await createPhysics(level);
+  const environment = setupEnvironment({ scene, renderer: pipeline.renderer, assets, level, physics });
+  const fx = createFx(scene, physics, environment.lamps, level.materials);
+  const audio = createAudio();
+  const input = createInput(canvas);
+  const player = createPlayer(physics, camera, input, level.spawn);
+
+  let sensitivity = 1;
+  let autoQuality = true;
+  function applyQuality(name) {
+    pipeline.setQuality(name);
+    environment.setQuality(pipeline.quality);
+    fx.setRainCount(pipeline.quality.rain);
+    hud.setQuality(name);
+  }
+  const hud = createHud(hudRoot, {
+    qualities: Object.keys(QUALITY),
+    quality: DEFAULT_QUALITY,
+    sensitivity,
+    onQuality(name) {
+      autoQuality = false;
+      applyQuality(name);
+    },
+    onSensitivity(value) {
+      sensitivity = value;
+      PLAYER.sensitivity = 0.0022 * value;
+    },
+  });
+  hudRoot.classList.add('paused');
+
+  const targets = createTargets({ scene, physics, level, fx, audio, hud, lamps: environment.lamps });
+  const weapon = createWeapon({ assets, camera, weaponCamera: pipeline.weaponCamera, physics, player, input, fx, audio, hud, targets });
+
+  player.on('step', (speed) => audio.step(speed, player.crouching));
+  player.on('land', (speed) => audio.land(speed));
+  player.on('jump', () => audio.jump());
+
+  environment.setQuality(pipeline.quality);
+  fx.setRainCount(pipeline.quality.rain);
+  fx.setFire(environment.firePosition);
+
+  // First frame from the spawn point: lights and shadow maps come up, then the probe sees the lit alley.
+  player.update(0, 1 / 60);
+  pipeline.render(1 / 60);
+  environment.captureProbe();
+  pipeline.render(1 / 60);
+
+  status.textContent = 'Ready';
+  fill.style.width = '100%';
+  startButton.hidden = false;
+  help.hidden = false;
+
+  /* ---- main loop ---- */
+  let last = performance.now();
+  let accumulator = 0;
+  let elapsed = 0;
+  let fpsTime = 0;
+  let fpsFrames = 0;
+  let slowTime = 0;
+  let debugCamera = null;
+  const right = new THREE.Vector3();
+
+  function frame(now) {
+    requestAnimationFrame(frame);
+    const dt = Math.min((now - last) / 1000, 0.1);
+    last = now;
+    elapsed += dt;
+
+    if (input.locked) {
+      accumulator += dt;
+      let steps = 0;
+      while (accumulator >= PHYSICS_STEP && steps < 4) {
+        player.fixedUpdate(PHYSICS_STEP);
+        physics.step();
+        accumulator -= PHYSICS_STEP;
+        steps += 1;
+      }
+      if (steps === 4) accumulator = 0; // fell behind: drop the backlog rather than spiral
+      physics.sync();
+      player.update(accumulator / PHYSICS_STEP, dt);
+      weapon.update(dt, elapsed);
+    }
+    targets.update(dt);
+    if (debugCamera) {
+      camera.position.copy(debugCamera.position);
+      camera.rotation.set(debugCamera.pitch, debugCamera.yaw, 0);
+    }
+    environment.update(dt, elapsed);
+    fx.update(dt, elapsed, camera, pipeline.pixelHeight);
+    wetness.update(elapsed);
+    camera.updateMatrixWorld();
+    audio.setListener(camera.position, right.setFromMatrixColumn(camera.matrixWorld, 0).x, right.z);
+    pipeline.render(dt);
+
+    fpsTime += dt;
+    fpsFrames += 1;
+    if (fpsTime >= 0.5) {
+      const fps = fpsFrames / fpsTime;
+      const info = pipeline.info();
+      hud.setFps(`${Math.round(fps)} fps · ${info.width}×${info.height} · ${info.calls} calls · ${Math.round(info.triangles / 1000)}k tris`);
+      fpsTime = 0;
+      fpsFrames = 0;
+
+      // Integrated graphics: if even the smallest internal resolution cannot hold the frame rate for a few
+      // seconds, step the preset down. Choosing a preset by hand in the panel switches this off.
+      const order = Object.keys(QUALITY);
+      const index = order.indexOf(pipeline.qualityName);
+      if (autoQuality && index > 0 && pipeline.scale <= DYNAMIC_RES.minScale + 0.001 && fps < DYNAMIC_RES.targetFps * 0.8) {
+        slowTime += 0.5;
+        if (slowTime >= 4) {
+          slowTime = 0;
+          applyQuality(order[index - 1]);
+        }
+      } else slowTime = 0;
+    }
+  }
+  requestAnimationFrame(frame);
+
+  /* ---- start / pause ---- */
+  startButton.addEventListener('click', () => {
+    audio.unlock();
+    audio.startRain();
+    input.requestLock();
+  });
+  input.onLockChange((locked) => {
+    overlay.classList.toggle('hidden', locked);
+    hudRoot.classList.toggle('paused', !locked);
+    last = performance.now();
+    accumulator = 0;
+  });
+
+  // Debug hooks for checking the scene from the console (and for screenshots without pointer lock).
+  window.__game = {
+    scene,
+    camera,
+    pipeline,
+    physics,
+    player,
+    weapon,
+    targets,
+    fx,
+    audio,
+    environment,
+    level,
+    get sensitivity() {
+      return sensitivity;
+    },
+    get autoQuality() {
+      return autoQuality;
+    },
+    set autoQuality(value) {
+      autoQuality = value;
+    },
+    setQuality(name) {
+      autoQuality = false;
+      applyQuality(name);
+    },
+    setCam(x, y, z, yaw = 0, pitch = 0) {
+      debugCamera = { position: new THREE.Vector3(x, y, z), yaw, pitch };
+    },
+    clearCam() {
+      debugCamera = null;
+    },
+    info: () => ({ ...pipeline.info(), fps: fpsFrames / Math.max(fpsTime, 1e-3), ammo: weapon.ammo, hits: targets.hits }),
+  };
+}
+
+boot().catch(fail);
