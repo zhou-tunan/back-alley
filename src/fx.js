@@ -171,16 +171,19 @@ export function createFx(scene, physics, lamps, materials) {
   }
 
   // CPU copy of lampLight(), for tinting smoke and dust so they sit in the scene's light.
+  // `target` is a Color while `ambient` is the Vector3 the shaders read, so its components are taken by hand:
+  // copying one into the other would leave r, g and b undefined, and a NaN colour in the HDR buffer is
+  // smeared across the whole frame by the bloom mip chain.
   function lightAt(point, target) {
-    target.copy(ambient.value);
+    target.setRGB(ambient.value.x, ambient.value.y, ambient.value.z);
     for (const lamp of lamps) {
       temporary.subVectors(point, lamp.position);
       const d2 = temporary.lengthSq();
       const cos = temporary.normalize().dot(lamp.direction);
       const k = (THREE.MathUtils.smoothstep(cos, lamp.cosOuter, lamp.cosInner) * lamp.intensity) / (1 + d2);
-      target.x += lamp.color.r * k;
-      target.y += lamp.color.g * k;
-      target.z += lamp.color.b * k;
+      target.r += lamp.color.r * k;
+      target.g += lamp.color.g * k;
+      target.b += lamp.color.b * k;
     }
     return target;
   }

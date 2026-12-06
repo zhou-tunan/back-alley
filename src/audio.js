@@ -3,6 +3,10 @@
 
 const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
 
+// Background music: a rendered seamless loop, kept well under the rain and the gunfire.
+const MUSIC_URL = '/assets/audio/alley_bgm.mp3';
+const MUSIC_LEVEL = 0.4;
+
 export function createAudio() {
   let ctx = null;
   let master = null;
@@ -10,6 +14,7 @@ export function createAudio() {
   let reverb = null;
   let noise = null;
   let rain = null;
+  let music = null;
   let lastCasing = 0;
   const listener = { x: 0, y: 0, z: 0, rightX: 1, rightZ: 0 };
 
@@ -78,6 +83,24 @@ export function createAudio() {
       panner.connect(sendGain);
       sendGain.connect(reverb);
     }
+  }
+
+  // The loop points are trimmed to the first and last audible samples, so the padding an MP3 encoder adds
+  // at both ends does not leave a gap where the music restarts.
+  function audibleBounds(buffer) {
+    const data = buffer.getChannelData(0);
+    const threshold = 0.003;
+    let start = 0;
+    let end = data.length - 1;
+    while (start < data.length && Math.abs(data[start]) < threshold) start += 1;
+    while (end > start && Math.abs(data[end]) < threshold) end -= 1;
+    return { start: start / buffer.sampleRate, end: (end + 1) / buffer.sampleRate };
+  }
+
+  async function loadMusic() {
+    const response = await fetch(MUSIC_URL);
+    if (!response.ok) throw new Error(`${MUSIC_URL} -> ${response.status}`);
+    return ctx.decodeAudioData(await response.arrayBuffer());
   }
 
   function envelope(param, t, attack, peak, decay) {
@@ -177,6 +200,31 @@ export function createAudio() {
         layer('lowpass', 380, 0.7, 0.09, 0),
         layer('bandpass', 1500, 0.8, 0.025, 0.15),
       ];
+    },
+
+    startMusic() {
+      if (!ctx || music) return;
+      const gain = ctx.createGain();
+      gain.gain.value = 0;
+      gain.connect(master);
+      music = { gain, source: null };
+      loadMusic()
+        .then((buffer) => {
+          const { start, end } = audibleBounds(buffer);
+          const source = ctx.createBufferSource();
+          source.buffer = buffer;
+          source.loop = true;
+          source.loopStart = start;
+          source.loopEnd = end;
+          source.connect(gain);
+          const t = ctx.currentTime;
+          gain.gain.setValueAtTime(0, t);
+          gain.gain.linearRampToValueAtTime(MUSIC_LEVEL, t + 4);
+          source.start(t, start);
+          music.source = source;
+        })
+        // Music is a nicety: a missing or undecodable file must not interrupt the game.
+        .catch((error) => console.info('background music unavailable:', error?.message ?? error));
     },
 
     shot() {

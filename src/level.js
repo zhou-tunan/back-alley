@@ -3,6 +3,10 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 
 export const ALLEY = { halfWidth: 2.5, halfLength: 9, floorHeight: 3, floors: 3 };
 
+// How far behind a facade's front plane its backing box sits: deeper than the deepest door or window
+// fitting (0.5 m), so nothing placed in a wall is cut off by it.
+const BACKING_DEPTH = 0.62;
+
 /* ------------------------------------------------------------------ */
 /* Kit access                                                          */
 /* ------------------------------------------------------------------ */
@@ -139,6 +143,13 @@ export class Batcher {
     return true;
   }
 
+  // Geometry that is not a kit piece, already in world space.
+  addGeometry(geometry, material) {
+    let list = this.buckets.get(material);
+    if (!list) this.buckets.set(material, (list = []));
+    list.push(normalizeGeometry(geometry));
+  }
+
   build({ castShadow = true, receiveShadow = true } = {}) {
     const group = new THREE.Group();
     for (const [material, list] of this.buckets) {
@@ -175,7 +186,10 @@ export class Assembler {
       this.batcher.missing.add(name);
       return;
     }
-    this.batcher.addPart(part, new THREE.Matrix4().multiplyMatrices(this.base, placementMatrix(part.box, options)), this.remap);
+    // `reference` is the box the anchor is measured on, for pieces that are placed relative to another
+    // piece rather than by their own bounds; `remap` replaces this piece's materials.
+    const { reference = part.box, remap = this.remap, ...placement } = options;
+    this.batcher.addPart(part, new THREE.Matrix4().multiplyMatrices(this.base, placementMatrix(reference, placement)), remap);
   }
 
   // Several catalogue pieces that belong together (a car and its wheels, a can and its handles).
@@ -283,6 +297,10 @@ export function createMaterials() {
     transparent: true,
     opacity: 0.55,
   });
+  // What stands behind the facades. Matte and nearly black, and flagged so the wetness pass leaves it alone:
+  // it is not a rain-wet surface of the alley.
+  const backing = new THREE.MeshStandardMaterial({ name: 'backing', color: 0x040506, roughness: 1, metalness: 0 });
+  backing.userData.wet = true;
 
   // Replaces the catalogue's glass / bulb materials. `lit` picks a lit window, `lamp` a glowing lamp cover.
   const remap = ({ lit: litKey = null, lamp = null, bottle: isBottle = false } = {}) => (material) => {
@@ -296,7 +314,7 @@ export function createMaterials() {
     return material;
   };
 
-  return { glass, lit, lampGlass, bulb, bottle, remap };
+  return { glass, lit, lampGlass, bulb, bottle, backing, remap };
 }
 
 /* ------------------------------------------------------------------ */
@@ -318,6 +336,9 @@ function findPartners(kit) {
       const cx = (fit.box.min.x + fit.box.max.x) / 2;
       if (cx < wall.box.min.x - 0.05 || cx > wall.box.max.x + 0.05) continue;
       if (fit.box.min.y < wall.box.min.y - 0.05 || fit.box.min.y > wall.box.min.y + 1.6) continue;
+      // The catalogue is a grid, so pieces in the rows behind share x and y with this wall. A fitting only
+      // belongs to it if it also sits in the wall's own depth; otherwise it would be placed metres outside.
+      if (fit.box.max.z < wall.box.min.z - 0.1 || fit.box.min.z > wall.box.max.z + 0.1) continue;
       list.push(fit.name);
     }
     partners.set(wall.name, list);
@@ -478,18 +499,28 @@ function addFacade(batcher, kits, materials, spec) {
 
   spec.floors.forEach((cells, floor) => {
     for (const cell of cells) {
-      assembler.place(cell.wall, { pos: [cell.x, floor * H, 0], anchor: cellAnchor });
+      const placement = { pos: [cell.x, floor * H, 0], anchor: cellAnchor };
+      assembler.place(cell.wall, placement);
+      const wall = kit.parts.get(cell.wall);
+      if (!wall) continue;
       const lit = spec.lit[`${floor},${cell.x}`] ?? null;
+      // A fitting sits at an offset inside its wall's catalogue cell, so it is placed with the wall's box as
+      // the reference. Anchored to its own box it would slide to the cell's corner, leaving the opening
+      // behind it empty and the void visible through every window and door.
       for (const name of partners.get(cell.wall) ?? []) {
-        assembler.place(name, { pos: [cell.x, floor * H, 0], anchor: cellAnchor, remap: materials.remap({ lit }) });
+        assembler.place(name, { ...placement, reference: wall.box, remap: materials.remap({ lit }) });
       }
     }
   });
 
   // Trim runs along every floor line; a 6 m module takes two 3 m pieces.
+  const cellWidth = (cell) => {
+    const part = kit.parts.get(cell.wall);
+    return part ? Math.round(part.box.max.x - part.box.min.x) : 0;
+  };
   const run = (name, y, cells) => {
     for (const cell of cells) {
-      const width = Math.round(kit.parts.get(cell.wall)?.box.max.x - kit.parts.get(cell.wall)?.box.min.x);
+      const width = cellWidth(cell);
       for (let x = cell.x; x < cell.x + width; x += 3) assembler.place(name, { pos: [x, y, 0], anchor: cellAnchor });
     }
   };
@@ -502,6 +533,28 @@ function addFacade(batcher, kits, materials, spec) {
     run(spec.cornice, (floor + 1) * H, spec.floors[floor]);
   }
   run(spec.crown, spec.floors.length * H, ground);
+
+  // A dark box behind the facade, so that nothing which gets past a window, a door or a seam between
+  // modules shows the outside. It is deeper than the deepest fitting and stops at the top of the crown,
+  // which hides it from the alley: only a gap in the facade ever reveals it.
+  const width = Math.max(...spec.floors.map((cells) => cells.reduce((sum, cell) => sum + cellWidth(cell), 0)));
+  const crown = kit.parts.get(spec.crown);
+  const top = spec.floors.length * H + (crown ? crown.box.max.y - crown.box.min.y : 0);
+  const depth = BACKING_DEPTH;
+  const back = new THREE.PlaneGeometry(width, top);
+  back.translate(width / 2, top / 2, -depth);
+  const cap = new THREE.PlaneGeometry(width, depth);
+  cap.rotateX(Math.PI / 2); // faces down, over the cavity
+  cap.translate(width / 2, top, -depth / 2);
+  const left = new THREE.PlaneGeometry(depth, top);
+  left.rotateY(Math.PI / 2); // faces into the cavity
+  left.translate(0, top / 2, -depth / 2);
+  const right = new THREE.PlaneGeometry(depth, top);
+  right.rotateY(-Math.PI / 2);
+  right.translate(width, top / 2, -depth / 2);
+  for (const geometry of [back, cap, left, right]) {
+    batcher.addGeometry(geometry.applyMatrix4(base), materials.backing);
+  }
 }
 
 /* ------------------------------------------------------------------ */

@@ -208,6 +208,7 @@ async function boot() {
   startButton.addEventListener('click', () => {
     audio.unlock();
     audio.startRain();
+    audio.startMusic();
     input.requestLock();
   });
   input.onLockChange((locked) => {

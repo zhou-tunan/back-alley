@@ -46,7 +46,15 @@ export function setupEnvironment({ scene, renderer, assets, level, physics }) {
 
   const barrel = level.colliders.find((collider) => collider.name === 'barrel_stove');
   const firePosition = new THREE.Vector3(1.95, 0.9, 1.3);
-  if (barrel) firePosition.set(barrel.box.max.x, barrel.box.max.y - 0.06, barrel.box.max.z);
+  // The fire burns inside the barrel, on its axis: the box's max corner is 0.3 m off the axis, which put the
+  // flame (and the light) in the air beside the rim. The stove is open at the top, so the flame starts below it.
+  if (barrel) {
+    firePosition.set(
+      (barrel.box.min.x + barrel.box.max.x) / 2,
+      barrel.box.max.y - 0.1,
+      (barrel.box.min.z + barrel.box.max.z) / 2,
+    );
+  }
   const fire = new THREE.PointLight(FIRE, 14, 8, 2);
   fire.name = 'fire';
   fire.position.copy(firePosition).add(new THREE.Vector3(0, 0.28, 0));
