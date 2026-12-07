@@ -5,9 +5,9 @@ import { GROUP } from './physics.js';
 // ejected casings, glass shards and the fire in the barrel. Particle visuals live on layer 2 so the
 // mirrored reflection and the environment probe do not pay for them.
 
-const MAX_LAMPS = 6;
+const MAX_LAMPS = 8;
 const MAX_RAIN = 9000;
-const MAX_SPLASH = 700;
+const MAX_SPLASH = 1400;
 const MAX_SPARKS = 700;
 const MAX_PUFFS = 28;
 const MAX_CASINGS = 24;
@@ -36,6 +36,24 @@ float fxHash(vec2 p) {
   vec3 p3 = fract(vec3(p.xyx) * 0.1031);
   p3 += dot(p3, p3.yzx + 33.33);
   return fract((p3.x + p3.y) * p3.z);
+}
+`;
+
+// Rain does not fall under a roof - except through the openings left in it.
+const SHELTER_HOLES = 6;
+const SHELTER_GLSL = /* glsl */ `
+uniform vec3 uShelterMin;
+uniform vec3 uShelterSize;
+uniform vec4 uShelterHoles[${SHELTER_HOLES}];
+float sheltered(vec3 p) {
+  vec3 q = p - uShelterMin;
+  float inside = step(0.0, q.x) * step(q.x, uShelterSize.x) * step(0.0, q.y) * step(q.y, uShelterSize.y) * step(0.0, q.z) * step(q.z, uShelterSize.z);
+  float open = 0.0;
+  for (int i = 0; i < ${SHELTER_HOLES}; i++) {
+    vec4 h = uShelterHoles[i];
+    open = max(open, step(h.x, p.x) * step(p.x, h.z) * step(h.y, p.z) * step(p.z, h.w));
+  }
+  return inside * (1.0 - open);
 }
 `;
 
@@ -189,11 +207,18 @@ export function createFx(scene, physics, lamps, materials) {
   }
 
   /* ---- rain ---- */
+  // One set of shelter uniforms, shared by the rain and the splashes.
+  const shelterUniforms = {
+    uShelterMin: { value: new THREE.Vector3(0, -100, 0) },
+    uShelterSize: { value: new THREE.Vector3(0, 0, 0) },
+    uShelterHoles: { value: Array.from({ length: SHELTER_HOLES }, () => new THREE.Vector4(0, 0, 0, 0)) },
+  };
   const rainUniforms = {
     ...lampUniforms,
+    ...shelterUniforms,
     uTime: time,
     uEye: { value: new THREE.Vector3() },
-    uBox: { value: new THREE.Vector3(7, 7, 12) },
+    uBox: { value: new THREE.Vector3(13, 7, 13) },
     uWind: { value: new THREE.Vector3(0.9, 0, 0.35) },
     uLength: { value: 0.34 },
     uWidth: { value: 0.0045 },
@@ -218,6 +243,9 @@ export function createFx(scene, physics, lamps, materials) {
       uniforms: rainUniforms,
       transparent: true,
       depthWrite: false,
+      // The streak is built from `side = cross(dir, toEye)` and runs back up the fall line, which winds it
+      // clockwise as seen from the eye: without this it is back-face culled and no drop is ever drawn.
+      side: THREE.DoubleSide,
       blending: THREE.AdditiveBlending,
       vertexShader: /* glsl */ `
         attribute vec4 aSeed;
@@ -233,6 +261,7 @@ export function createFx(scene, physics, lamps, materials) {
         varying vec3 vColor;
         varying vec2 vQuad;
         ${LAMP_GLSL}
+        ${SHELTER_GLSL}
         void main() {
           float speed = mix(7.5, 10.5, aSeed.w);
           vec3 p0 = aSeed.xyz * uBox;
@@ -248,6 +277,11 @@ export function createFx(scene, physics, lamps, materials) {
           vec3 world = p - dir * (position.y * uLength * mix(0.7, 1.3, aSeed.w)) + side * (position.x * width);
           gl_Position = projectionMatrix * viewMatrix * vec4(world, 1.0);
           float fade = smoothstep(0.35, 1.2, dist) * (1.0 - smoothstep(uBox.x * 0.36, uBox.x * 0.5, dist));
+          float roof = sheltered(p);
+          fade *= 1.0 - roof;
+          // Under the roof the drop is thrown out of clip space rather than drawn black: a black additive
+          // quad still writes alpha, and that leaves a faint streak in the finished frame.
+          if (roof > 0.5) gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
           vColor = (lampLight(p) * uGain + uAmbient) * fade * (uWidth / width);
           vQuad = vec2(position.x * 2.0, position.y);
         }`,
@@ -269,8 +303,9 @@ export function createFx(scene, physics, lamps, materials) {
   /* ---- splashes where drops hit the ground ---- */
   const splashUniforms = {
     ...lampUniforms,
+    ...shelterUniforms,
     uTime: time,
-    uArea: { value: new THREE.Vector4(-2.5, -9, 5, 18) },
+    uArea: { value: new THREE.Vector4(-2.5, -9, 18, 18) },
     uGain: { value: 0.05 },
     uAmbient: ambient,
   };
@@ -302,6 +337,7 @@ export function createFx(scene, physics, lamps, materials) {
         varying vec2 vQuad;
         ${HASH_GLSL}
         ${LAMP_GLSL}
+        ${SHELTER_GLSL}
         void main() {
           float t = uTime * mix(1.5, 2.6, aSeed.z) + aSeed.w * 13.0;
           float cycle = floor(t);
@@ -311,7 +347,9 @@ export function createFx(scene, physics, lamps, materials) {
           float size = mix(0.035, 0.1, aSeed.w) * (0.35 + phase);
           vec3 world = vec3(xz.x + position.x * size, 0.015, xz.y + position.y * size);
           gl_Position = projectionMatrix * viewMatrix * vec4(world, 1.0);
-          vColor = (lampLight(world) * uGain + uAmbient * 1.5) * (1.0 - phase) * (1.0 - phase);
+          float open = 1.0 - sheltered(world);
+          if (open < 0.5) gl_Position = vec4(2.0, 2.0, 2.0, 1.0); // under the roof: never rasterised
+          vColor = (lampLight(world) * uGain + uAmbient * 1.5) * (1.0 - phase) * (1.0 - phase) * open;
           vQuad = position.xy * 2.0;
         }`,
       fragmentShader: /* glsl */ `
@@ -695,6 +733,17 @@ export function createFx(scene, physics, lamps, materials) {
       fire.position.copy(position);
       fireTop.copy(position);
     },
+    // Where rain must not fall: a box (min corner and size), with openings in its roof (x0, z0, x1, z1 each).
+    setShelter(min, size, holes = []) {
+      shelterUniforms.uShelterMin.value.copy(min);
+      shelterUniforms.uShelterSize.value.copy(size);
+      const slots = shelterUniforms.uShelterHoles.value;
+      for (let i = 0; i < slots.length; i++) {
+        const hole = holes[i];
+        if (hole) slots[i].set(hole.x0, hole.z0, hole.x1, hole.z1);
+        else slots[i].set(1, 1, -1, -1); // a rectangle no point can be in (a zero rectangle is the corner x <= 0, z <= 0)
+      }
+    },
     lightAt,
     emitSparks,
     emitPuffs,
@@ -711,6 +760,10 @@ export function createFx(scene, physics, lamps, materials) {
         emitSparks(point, normal, 8, { color: 0xcfe6ff, speed: 2.5, spread: 1.0, life: 0.35 });
       } else if (surface === 'rubber') {
         emitPuffs(point, normal, 1, { albedo: 0.25, size: 0.05, speed: 0.4, life: 0.5, opacity: 0.25 });
+      } else if (surface === 'dummy') {
+        // A mannequin's plastic shell: a puff of dust and a few pale chips, no sparks.
+        emitPuffs(point, normal, 2, { albedo: 0.55, size: 0.05, speed: 0.7, life: 0.6, opacity: 0.3 });
+        emitSparks(point, normal, 5, { color: 0xfff0d8, speed: 2.2, spread: 1.0, life: 0.22 });
       } else {
         emitPuffs(point, normal, 3, { albedo: surface === 'wood' ? 0.45 : 0.6, size: 0.07, speed: 0.9, life: 1.1, opacity: 0.34 });
         emitSparks(point, normal, 3, { color: 0xffd9a0, speed: 2.2, spread: 1.0, life: 0.25 });

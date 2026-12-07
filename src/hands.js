@@ -1,8 +1,10 @@
 import * as THREE from 'three';
+import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js';
 
 // First-person arms: a CC0 MakeHuman-derived rig (OpenGameArt "fps arms (rigged only)" by para) posed in code
 // around the pistol grip. The rig is IK-driven in Blender and carries no animation, so the pose below is written
-// straight onto the arm bones. Everything is expressed in the pistol's model space (+X muzzle, +Y up, +Z right).
+// straight onto the arm bones. Everything is expressed in the space of whatever `group` is parented to (the
+// pistol's model space for the gun hands, world space for the ladder hands).
 //
 // The rig's bones are authored in decimetres under a root scaled by 0.1, so `group` keeps that scale and bone
 // positions are multiplied by UNITS when written.
@@ -59,10 +61,12 @@ function curlAngle(q) {
   return 2 * Math.atan2(q.x, q.w);
 }
 
-export function createHands({ assets }) {
+// `layer` picks the camera that draws the arms: 1 is the weapon pass (its own field of view), 0 the world camera.
+export function createHands({ assets, layer = 1 }) {
   const source = assets.arms;
   if (!source) throw new Error('fps_arms: model is missing');
-  const root = source.scene;
+  // Each caller gets its own skeleton, so the gun hands and the ladder hands can be posed independently.
+  const root = cloneSkinned(source.scene);
   let mesh = null;
   root.traverse((object) => {
     if (object.isSkinnedMesh) mesh = object;
@@ -82,7 +86,7 @@ export function createHands({ assets }) {
   group.add(mesh);
   mesh.material = new THREE.MeshStandardMaterial({ map: source.map, roughness: 0.66, metalness: 0, envMapIntensity: 0.7 });
   mesh.material.fog = false;
-  mesh.layers.set(1);
+  mesh.layers.set(layer);
   mesh.castShadow = false;
   mesh.receiveShadow = true;
   mesh.frustumCulled = false;
@@ -219,6 +223,10 @@ export function createHands({ assets }) {
     group,
     mesh,
     apply,
+    // Forearm and upper-arm lengths in metres, for aiming an arm at something.
+    lengths: Object.fromEntries(
+      Object.entries(sides).map(([side, rig]) => [side, { forearm: rig.forearmLength / UNITS, upper: rig.upperLength / UNITS }]),
+    ),
     // Merge a partial pose (plain JSON) into the current one and re-apply; used to tune the grip from the console.
     setPose(patch) {
       for (const side of ['right', 'left']) {

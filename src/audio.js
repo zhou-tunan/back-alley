@@ -4,7 +4,7 @@
 const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
 
 // Background music: a rendered seamless loop, kept well under the rain and the gunfire.
-const MUSIC_URL = '/assets/audio/alley_bgm.mp3';
+const MUSIC_URL = `${import.meta.env.BASE_URL}assets/audio/alley_bgm.mp3`;
 const MUSIC_LEVEL = 0.4;
 
 export function createAudio() {
@@ -327,9 +327,45 @@ export function createAudio() {
       tone({ freq: 640, freqTo: 590, gain: 0.03 * gain, attack: 0.08, decay: 0.3, pan, send: 0.5 });
       tone({ freq: 965, freqTo: 910, gain: 0.02 * gain, attack: 0.08, decay: 0.26, pan, send: 0.5 });
     },
+    // A hand closing on a steel rung.
+    rung(position) {
+      const { pan, gain } = place(position);
+      burst({ type: 'bandpass', freq: 1700 + Math.random() * 500, q: 5, gain: 0.2 * gain, decay: 0.08, pan, send: 0.45 });
+      tone({ freq: 380 + Math.random() * 70, freqTo: 330, gain: 0.06 * gain, decay: 0.2, pan, send: 0.45 });
+    },
     crackle(position) {
       const { pan, gain } = place(position);
       burst({ type: 'highpass', freq: 1800 + Math.random() * 2000, gain: 0.12 * gain, decay: 0.012 + Math.random() * 0.02, pan, send: 0.15 });
+    },
+
+    // A bullet into a range dummy's shell: a dull plastic knock, sharper when it is the head.
+    thud(position, head = false) {
+      const { pan, gain } = place(position);
+      tone({ freq: head ? 420 : 230, freqTo: head ? 250 : 120, gain: 0.4 * gain, decay: 0.09, pan, send: 0.3 });
+      burst({ type: 'bandpass', freq: head ? 1900 : 900, q: 1.2, gain: 0.35 * gain, decay: 0.05, pan, send: 0.3 });
+      if (head) tone({ freq: 2100, gain: 0.06 * gain, decay: 0.12, pan, send: 0.5 });
+    },
+    // A dummy going over and hitting the ground on its hinge.
+    knockdown(position) {
+      const { pan, gain } = place(position);
+      tone({ freq: 120, freqTo: 52, gain: 0.7 * gain, decay: 0.2, pan, send: 0.4 });
+      burst({ type: 'lowpass', freq: 700, freqTo: 200, gain: 0.6 * gain, decay: 0.16, pan, send: 0.4 });
+      burst({ type: 'bandpass', freq: 2400, q: 2, gain: 0.2 * gain, decay: 0.05, when: 0.05, pan, send: 0.4 });
+      burst({ type: 'bandpass', freq: 1500, q: 2, gain: 0.1 * gain, decay: 0.06, when: 0.16, pan, send: 0.4 });
+    },
+    // The motor that winds a target back up.
+    servo(position, seconds = 1) {
+      const { pan, gain } = place(position);
+      const level = 0.035 * gain;
+      tone({ type: 'sawtooth', freq: 150, freqTo: 260, gain: level, attack: 0.08, decay: seconds, pan, send: 0.35 });
+      tone({ type: 'square', freq: 301, freqTo: 520, gain: level * 0.4, attack: 0.08, decay: seconds, pan, send: 0.35 });
+      burst({ type: 'bandpass', freq: 900, q: 3, gain: level * 0.8, attack: 0.05, decay: seconds, pan, send: 0.3 });
+    },
+    // A key on a settings screen.
+    beep(position) {
+      const { pan, gain } = place(position);
+      tone({ type: 'square', freq: 1250, gain: 0.05 * gain, decay: 0.05, pan, send: 0.15 });
+      tone({ type: 'square', freq: 1660, gain: 0.05 * gain, decay: 0.07, when: 0.07, pan, send: 0.15 });
     },
   };
 }

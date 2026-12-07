@@ -109,14 +109,14 @@ export function createTargets({ scene, physics, level, fx, audio, hud, lamps }) 
   }
 
   // Set B: a rail under the fire escape; each plate is turned to face where the player starts.
-  const barB = new THREE.Vector3(1.86, 3.02, 4.6);
+  const barB = new THREE.Vector3(level.fireEscape.x - 0.64, level.fireEscape.deckY - 0.13, level.fireEscape.z);
   addBar(barB, 3.0, true);
-  for (const z of [3.2, 6.0]) {
+  for (const z of [barB.z - 1.4, barB.z + 1.4]) {
     const hanger = addShadow(new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, 0.14, 8), steel));
     hanger.position.set(barB.x, barB.y + 0.07, z);
     group.add(hanger);
   }
-  for (const z of [3.4, 4.6, 5.8]) {
+  for (const z of [barB.z - 1.2, barB.z, barB.z + 1.2]) {
     const yaw = Math.atan2(level.spawn.position.x - barB.x, level.spawn.position.z - z);
     addGong(new THREE.Vector3(barB.x, barB.y, z), yaw);
   }
@@ -126,9 +126,10 @@ export function createTargets({ scene, physics, level, fx, audio, hud, lamps }) 
   lampPivot.position.set(0.15, 5.6, 2.3);
   const LAMP_TOP = -1.2; // the cord is 1.2 m long; spawnGroup puts the model's origin at its base
   const LAMP_BASE = LAMP_TOP - 1.36;
-  const wire = addShadow(new THREE.Mesh(new THREE.CylinderGeometry(0.006, 0.006, 5.2, 6), cable));
+  // The cable runs from the west facade across the alley to the post on the firing-line wall.
+  const wire = addShadow(new THREE.Mesh(new THREE.CylinderGeometry(0.006, 0.006, 5.0, 6), cable));
   wire.rotation.z = Math.PI / 2;
-  wire.position.copy(lampPivot.position);
+  wire.position.set(0, 5.6, 2.3);
   group.add(wire);
   const cord = addShadow(new THREE.Mesh(new THREE.CylinderGeometry(0.008, 0.008, 1.2, 6), cable));
   cord.position.y = -0.6;

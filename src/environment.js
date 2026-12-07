@@ -40,9 +40,30 @@ export function setupEnvironment({ scene, renderer, assets, level, physics }) {
     return light;
   }
 
-  const pole = spot('pole-lamp', WARM, 120, new THREE.Vector3(1.95, 2.86, -5.2), new THREE.Vector3(1.95, 0, -5.2), 1.2, 0.5, 16, true);
+  const pole = spot('pole-lamp', WARM, 120, new THREE.Vector3(1.95, 2.86, -4.2), new THREE.Vector3(1.95, 0, -4.2), 1.2, 0.5, 16, true);
   const wall = spot('wall-lamp', WARM, 80, new THREE.Vector3(-1.9, 3.76, -1.2), new THREE.Vector3(-1.9, 0, -1.2), 1.2, 0.5, 16, true);
   const security = spot('security-light', COOL, 60, new THREE.Vector3(0, 3.28, -8.74), new THREE.Vector3(0, 0, -7.9), 0.95, 0.7, 14, false);
+
+  // The flood light on the far wall that lights the target field: the dummies' shadows are thrown back
+  // towards the firing line. Its shadow map is refreshed only while something out there is moving.
+  const floodSpec = level.range.lights.flood;
+  const flood = spot('range-flood', COOL, 340, floodSpec.position, floodSpec.target, 0.95, 0.45, 26, true);
+  const roomLights = level.range.lights.rooms.map((position, index) => {
+    const light = new THREE.PointLight(0xdfe8ff, 24, 9, 2);
+    light.name = `room-light-${index}`;
+    light.position.copy(position);
+    light.layers.enable(1);
+    scene.add(light);
+    return light;
+  });
+  // A work light under the fire-escape deck, so the ladder can be found in its dark corner.
+  const ladderLamp = level.ladderLamp ? new THREE.PointLight(WARM, 10, 7, 2) : null;
+  if (ladderLamp) {
+    ladderLamp.name = 'ladder-lamp';
+    ladderLamp.position.copy(level.ladderLamp);
+    ladderLamp.layers.enable(1);
+    scene.add(ladderLamp);
+  }
 
   const barrel = level.colliders.find((collider) => collider.name === 'barrel_stove');
   const firePosition = new THREE.Vector3(1.95, 0.9, 1.3);
@@ -79,6 +100,8 @@ export function setupEnvironment({ scene, renderer, assets, level, physics }) {
     { ...cone(WARM, wall.intensity, wall.angle, wall.penumbra), position: wall.position.clone() },
     { ...cone(COOL, security.intensity, security.angle, security.penumbra), position: security.position.clone(), direction: security.target.position.clone().sub(security.position).normalize() },
     { ...cone(FIRE, fire.intensity, 3.1, 0), position: fire.position.clone(), cosOuter: -2, cosInner: -1 },
+    { ...cone(COOL, flood.intensity, flood.angle, flood.penumbra), position: flood.position.clone(), direction: flood.target.position.clone().sub(flood.position).normalize() },
+    ...(ladderLamp ? [{ ...cone(WARM, ladderLamp.intensity, 3.1, 0), position: ladderLamp.position.clone(), cosOuter: -2, cosInner: -1 }] : []),
   ];
 
   /* ---- light shafts and halos (layer 2: main view only) ---- */
@@ -164,6 +187,8 @@ export function setupEnvironment({ scene, renderer, assets, level, physics }) {
   addHalo(pole.position.clone().add(new THREE.Vector3(0, 0.4, 0)), WARM, 1.6, 1.7);
   addHalo(wall.position.clone().add(new THREE.Vector3(0, 0.45, 0)), WARM, 1.4, 1.5);
   addHalo(security.position.clone(), COOL, 1.8, 1.3);
+  addHalo(flood.position.clone(), COOL, 2.2, 1.8);
+  if (ladderLamp) addHalo(ladderLamp.position.clone(), WARM, 1.3, 0.8);
 
   /* ---- reflection / ambient probe ---- */
   // The alley lights itself: render it into a cube map from eye height and use that (prefiltered) as the
@@ -190,22 +215,30 @@ export function setupEnvironment({ scene, renderer, assets, level, physics }) {
 
   let cursor = 0;
   let sinceRefresh = 0;
+  let sinceFlood = 0;
   const fireBase = fire.intensity;
 
   return {
     lamps,
-    lights: { pole, wall, security, fire, fill },
+    lights: { pole, wall, security, fire, fill, flood, rooms: roomLights, ladder: ladderLamp },
     firePosition,
     captureProbe,
 
     // Shadow maps of the fixed lamps are rendered once and only refreshed (one lamp per tick) while
-    // something in the scene is moving.
-    update(dt, elapsed) {
+    // something in the scene is moving. The flood light over the target field is refreshed more often, since
+    // that is where the dummies fall and ride their rails.
+    update(dt, elapsed, moving = false) {
       fire.intensity = fireBase * (0.82 + 0.12 * Math.sin(elapsed * 11.3) * Math.sin(elapsed * 7.1 + 1.3) + 0.1 * Math.sin(elapsed * 23.7));
       sinceRefresh += dt;
-      if (sinceRefresh < 0.2 || !physics.anyAwake()) return;
-      sinceRefresh = 0;
-      shadowLights[cursor++ % shadowLights.length].shadow.needsUpdate = true;
+      if (sinceRefresh >= 0.2 && physics.anyAwake()) {
+        sinceRefresh = 0;
+        shadowLights[cursor++ % shadowLights.length].shadow.needsUpdate = true;
+      }
+      sinceFlood += dt;
+      if (sinceFlood >= 0.1 && (moving || physics.anyAwake())) {
+        sinceFlood = 0;
+        flood.shadow.needsUpdate = true;
+      }
     },
 
     setQuality(quality) {

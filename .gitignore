@@ -1,9 +1,3 @@
 node_modules/
 dist/
 .scratch/
-
-.env
-.env.*
-*.log
-.DS_Store
-Thumbs.db

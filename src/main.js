@@ -13,6 +13,8 @@ import { createPlayer } from './player.js';
 import { createInput } from './input.js';
 import { createAudio } from './audio.js';
 import { createHud } from './hud.js';
+import { createLadder } from './ladder.js';
+import { createDummies } from './dummies.js';
 
 const element = (id) => document.getElementById(id);
 const canvas = element('view');
@@ -117,7 +119,32 @@ async function boot() {
   hudRoot.classList.add('paused');
 
   const targets = createTargets({ scene, physics, level, fx, audio, hud, lamps: environment.lamps });
-  const weapon = createWeapon({ assets, camera, weaponCamera: pipeline.weaponCamera, physics, player, input, fx, audio, hud, targets });
+  // The two things that answer F (the range's screens and ammo boxes, and the ladder) each write their own
+  // prompt; the range has priority, and the weapon and the ladder take the key in that order.
+  const prompts = { ladder: '', range: '' };
+  // The dummies refill the pistol, so they are made first and reach the weapon through this stand-in.
+  const weaponProxy = {
+    get ammo() {
+      return weapon.ammo;
+    },
+    refill: () => weapon.refill(),
+  };
+  const dummies = createDummies({ scene, physics, assets, level, camera, input, fx, audio, hud, weapon: weaponProxy });
+  const weapon = createWeapon({ assets, camera, weaponCamera: pipeline.weaponCamera, physics, player, input, fx, audio, hud, targets, dummies });
+  const ladder = createLadder({
+    ladder: level.ladder,
+    player,
+    input,
+    hud: {
+      setPrompt(text) {
+        prompts.ladder = text;
+      },
+    },
+    audio,
+    scene,
+    camera,
+    assets,
+  });
 
   player.on('step', (speed) => audio.step(speed, player.crouching));
   player.on('land', (speed) => audio.land(speed));
@@ -126,6 +153,10 @@ async function boot() {
   environment.setQuality(pipeline.quality);
   fx.setRainCount(pipeline.quality.rain);
   fx.setFire(environment.firePosition);
+  {
+    const { min, max, holes } = level.range.shelter;
+    fx.setShelter(min, max.clone().sub(min), holes);
+  }
 
   // First frame from the spawn point: lights and shadow maps come up, then the probe sees the lit alley.
   player.update(0, 1 / 60);
@@ -167,13 +198,16 @@ async function boot() {
       physics.sync();
       player.update(accumulator / PHYSICS_STEP, dt);
       weapon.update(dt, elapsed);
+      dummies.update(dt);
+      ladder.update(dt);
+      hud.setPrompt(dummies.prompt || prompts.ladder);
     }
     targets.update(dt);
     if (debugCamera) {
       camera.position.copy(debugCamera.position);
       camera.rotation.set(debugCamera.pitch, debugCamera.yaw, 0);
     }
-    environment.update(dt, elapsed);
+    environment.update(dt, elapsed, dummies.moving);
     fx.update(dt, elapsed, camera, pipeline.pixelHeight);
     wetness.update(elapsed);
     camera.updateMatrixWorld();
@@ -226,7 +260,9 @@ async function boot() {
     physics,
     player,
     weapon,
+    ladder,
     targets,
+    dummies,
     fx,
     audio,
     environment,
@@ -250,7 +286,7 @@ async function boot() {
     clearCam() {
       debugCamera = null;
     },
-    info: () => ({ ...pipeline.info(), fps: fpsFrames / Math.max(fpsTime, 1e-3), ammo: weapon.ammo, hits: targets.hits }),
+    info: () => ({ ...pipeline.info(), fps: fpsFrames / Math.max(fpsTime, 1e-3), ammo: weapon.ammo, hits: targets.hits, dummies: { ...dummies.stats } }),
   };
 }
 

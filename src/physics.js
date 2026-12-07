@@ -63,7 +63,38 @@ export async function createPhysics(level) {
   }
 
   // shape: { type: 'box', size } | { type: 'cylinder', radius, height, axis } | { type: 'ball', radius }
-  //      | { type: 'capsule', radius, height }; offset places the shape relative to the body origin.
+  //      | { type: 'capsule', radius, height }
+  function shapeDesc(shape) {
+    let desc;
+    if (shape.type === 'box') desc = RAPIER.ColliderDesc.cuboid(shape.size.x / 2, shape.size.y / 2, shape.size.z / 2);
+    else if (shape.type === 'cylinder') desc = RAPIER.ColliderDesc.cylinder(shape.height / 2, shape.radius);
+    else if (shape.type === 'ball') desc = RAPIER.ColliderDesc.ball(shape.radius);
+    else if (shape.type === 'capsule') desc = RAPIER.ColliderDesc.capsule(Math.max(shape.height / 2 - shape.radius, 0.001), shape.radius);
+    else throw new Error(`unknown collider shape ${shape.type}`);
+    if (shape.axis === 'z') desc.setRotation(AXIS_Z);
+    if (shape.axis === 'x') desc.setRotation(AXIS_X);
+    return desc;
+  }
+
+  // A body that code moves rather than forces (a range dummy). Bullets hit it; by default nothing collides with
+  // it, so a target sliding along its rail never shoves the player or a prop.
+  // shapes: [{ shape, offset, zone }] - one collider per entry, `zone` tags what part of the thing it is.
+  function addKinematic({ shapes, position, quaternion = null, group = GROUP.TARGET, filter = GROUP.WORLD, surface = 'metal', kind = 'prop', name = '' }) {
+    const bodyDesc = RAPIER.RigidBodyDesc.kinematicPositionBased().setTranslation(position.x, position.y, position.z);
+    if (quaternion) bodyDesc.setRotation({ x: quaternion.x, y: quaternion.y, z: quaternion.z, w: quaternion.w });
+    const body = world.createRigidBody(bodyDesc);
+    const entry = { body, kind, surface, name };
+    for (const { shape, offset = null, zone = null } of shapes) {
+      const desc = shapeDesc(shape);
+      if (offset) desc.setTranslation(offset.x, offset.y, offset.z);
+      desc.setCollisionGroups(pack(group, filter));
+      const collider = world.createCollider(desc, body);
+      meta.set(collider.handle, { kind, surface, name, entry, zone });
+    }
+    return entry;
+  }
+
+  // offset places the shape relative to the body origin.
   function addDynamic({
     object = null,
     shape,
@@ -91,14 +122,7 @@ export async function createPhysics(level) {
     if (quaternion) bodyDesc.setRotation({ x: quaternion.x, y: quaternion.y, z: quaternion.z, w: quaternion.w });
     const body = world.createRigidBody(bodyDesc);
 
-    let desc;
-    if (shape.type === 'box') desc = RAPIER.ColliderDesc.cuboid(shape.size.x / 2, shape.size.y / 2, shape.size.z / 2);
-    else if (shape.type === 'cylinder') desc = RAPIER.ColliderDesc.cylinder(shape.height / 2, shape.radius);
-    else if (shape.type === 'ball') desc = RAPIER.ColliderDesc.ball(shape.radius);
-    else if (shape.type === 'capsule') desc = RAPIER.ColliderDesc.capsule(Math.max(shape.height / 2 - shape.radius, 0.001), shape.radius);
-    else throw new Error(`unknown collider shape ${shape.type}`);
-    if (shape.axis === 'z') desc.setRotation(AXIS_Z);
-    if (shape.axis === 'x') desc.setRotation(AXIS_X);
+    const desc = shapeDesc(shape);
     if (offset) desc.setTranslation(offset.x, offset.y, offset.z);
     desc.setMass(mass).setFriction(0.7).setRestitution(0.15).setCollisionGroups(pack(group, filter));
     if (onImpact) desc.setActiveEvents(RAPIER.ActiveEvents.COLLISION_EVENTS);
@@ -163,7 +187,7 @@ export async function createPhysics(level) {
   const anyAwake = () => dynamic.some((entry) => !entry.body.isSleeping());
 
   /* ---- level ---- */
-  addStaticBox(new THREE.Box3(new THREE.Vector3(-8, -1, -14), new THREE.Vector3(8, 0, 14)), 'concrete', 'ground');
+  addStaticBox(new THREE.Box3(new THREE.Vector3(-6, -1, -12), new THREE.Vector3(18, 0, 12)), 'concrete', 'ground');
   for (const { mesh, surface } of level.shell) addStaticTrimesh(mesh.geometry, surface, mesh.name);
   for (const collider of level.colliders) {
     if (collider.shape === 'cylinder') {
@@ -208,5 +232,5 @@ export async function createPhysics(level) {
     prop.entry = entry;
   }
 
-  return { RAPIER, world, fixed, dynamic, addStaticBox, addStaticCylinder, addStaticTrimesh, addDynamic, remove, castRay, step, sync, anyAwake };
+  return { RAPIER, world, fixed, dynamic, addStaticBox, addStaticCylinder, addStaticTrimesh, addDynamic, addKinematic, remove, castRay, step, sync, anyAwake };
 }

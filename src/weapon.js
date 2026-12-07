@@ -63,7 +63,7 @@ function flashTexture() {
 
 // The first-person pistol: a real part-by-part model (slide, hammer, trigger, magazine) with a procedural
 // firing cycle, recoil, reload, muzzle flash and ejected brass.
-export function createWeapon({ assets, camera, weaponCamera, physics, player, input, fx, audio, hud, targets }) {
+export function createWeapon({ assets, camera, weaponCamera, physics, player, input, fx, audio, hud, targets, dummies = null }) {
   const source = assets.models.service_pistol;
   const part = (name) => source.getObjectByName(name);
   const frame = part('service_pistol_pistol_a');
@@ -226,7 +226,8 @@ export function createWeapon({ assets, camera, weaponCamera, physics, player, in
     const hit = physics.castRay(camera.position, direction, WEAPON.range);
     if (hit) {
       const entry = hit.info.entry;
-      const result = entry ? targets.handleHit(hit, direction) : false;
+      // The range dummies get first refusal; anything they do not own goes to the old targets.
+      const result = entry ? (dummies?.handleHit(hit, direction) || targets.handleHit(hit, direction)) : false;
       if (!result) {
         fx.addDecal(hit.point, hit.normal, hit.info.surface);
         fx.impact(hit.point, hit.normal, hit.info.surface);
@@ -303,6 +304,17 @@ export function createWeapon({ assets, camera, weaponCamera, physics, player, in
 
   function update(dt, elapsed) {
     syncCamera();
+    if (player.climbing) {
+      // Both hands are on the ladder: the pistol is out of sight and nothing it does can be triggered.
+      rig.visible = false;
+      pending = false;
+      input.click(0);
+      input.hit('KeyR');
+      player.aiming = false;
+      hud.setAim(0);
+      return;
+    }
+    rig.visible = true;
     cooldown = Math.max(0, cooldown - dt);
     shotTime += dt;
 
@@ -393,6 +405,14 @@ export function createWeapon({ assets, camera, weaponCamera, physics, player, in
       if (reloadTime < 0 && cooldown <= 0 && ammo > 0) fire();
     },
     reload: startReload,
+    // Top the magazine up on the spot, as an ammo box on the range does. Returns false if nothing changed.
+    refill() {
+      if (reloadTime >= 0 || ammo === WEAPON.magazineSize) return false;
+      ammo = WEAPON.magazineSize;
+      slideLocked = false;
+      setAmmo();
+      return true;
+    },
     setVisible(value) {
       rig.visible = value;
     },

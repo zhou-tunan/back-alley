@@ -3,7 +3,12 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { FBXLoader } from 'three/addons/loaders/FBXLoader.js';
 import { HDRLoader } from 'three/addons/loaders/HDRLoader.js';
 
-const model = (id, res = '1k') => `/assets/models/${id}/${id}_${res}.gltf`;
+// Assets live in `public/`, so every URL is resolved against Vite's base (`./` in production) instead of the
+// site root. That keeps the build playable from any sub-path, e.g. a GitHub Pages project site.
+const BASE = import.meta.env.BASE_URL;
+const asset = (path) => `${BASE}${path}`;
+
+const model = (id, res = '1k') => asset(`assets/models/${id}/${id}_${res}.gltf`);
 
 export const MANIFEST = {
   models: {
@@ -46,7 +51,7 @@ export const MANIFEST = {
     concrete_wall_006: { res: '2k', maps: ['Diffuse', 'nor_gl', 'arm'] },
     dark_brick_wall: { res: '2k', maps: ['Diffuse', 'nor_gl', 'arm'] },
   },
-  hdri: '/assets/hdri/rooftop_night/rooftop_night_2k.hdr',
+  hdri: asset('assets/hdri/rooftop_night/rooftop_night_2k.hdr'),
 };
 
 function loadTexture(loader, url, { srgb = false, anisotropy = 8 } = {}) {
@@ -82,7 +87,7 @@ export async function loadAssets(onProgress = () => {}) {
   for (const [id, spec] of Object.entries(MANIFEST.textures)) {
     textures[id] = {};
     for (const map of spec.maps) {
-      const url = `/assets/textures/${id}/${id}_${map}_${spec.res}.jpg`;
+      const url = asset(`assets/textures/${id}/${id}_${map}_${spec.res}.jpg`);
       jobs.push(
         track(
           loadTexture(textureLoader, url, { srgb: map === 'Diffuse' }).then(
@@ -101,14 +106,20 @@ export async function loadAssets(onProgress = () => {}) {
   jobs.push(
     track(
       Promise.all([
-        new FBXLoader().loadAsync('/assets/models/fps_arms/fps_arms.fbx'),
-        loadTexture(textureLoader, '/assets/models/fps_arms/fps_arms_diffuse.png', { srgb: true, anisotropy: 4 }),
+        new FBXLoader().loadAsync(asset('assets/models/fps_arms/fps_arms.fbx')),
+        loadTexture(textureLoader, asset('assets/models/fps_arms/fps_arms_diffuse.png'), { srgb: true, anisotropy: 4 }),
       ]).then(([scene, map]) => {
         arms = { scene, map };
       }),
     ),
   );
 
+  // The range dummy: one CC0 mannequin - Mint's "Male Display Mannequin"
+  // (https://mint.gg/free-3d-models/male-display-mannequin), split into body and base and simplified offline.
+  // Kept out of `models` because the level builder treats every entry there as a kit of static parts.
+  let dummy = null;
+  jobs.push(track(gltfLoader.loadAsync(asset('assets/models/dummy/dummy.glb')).then((gltf) => (dummy = gltf.scene))));
+
   await Promise.all(jobs);
-  return { models, textures, envMap, arms };
+  return { models, textures, envMap, arms, dummy };
 }

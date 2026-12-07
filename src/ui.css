@@ -190,6 +190,191 @@ body {
   }
 }
 
+/* The shot that finishes a target: heavier than the hit marker, and it throws the crosshair itself. */
+.crosshair.kick {
+  animation: cross-kick 0.36s cubic-bezier(0.2, 1.5, 0.4, 1);
+}
+
+.crosshair.kick::before,
+.crosshair.kick::after {
+  animation: cross-tint 0.7s ease-out;
+}
+
+.crosshair.kick.critical::before,
+.crosshair.kick.critical::after {
+  animation: cross-tint-critical 0.7s ease-out;
+}
+
+@keyframes cross-kick {
+  0% {
+    transform: scale(2.2);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+@keyframes cross-tint {
+  0%,
+  35% {
+    background: #ff4a2e;
+  }
+  100% {
+    background: #f4efe6;
+  }
+}
+
+@keyframes cross-tint-critical {
+  0%,
+  35% {
+    background: #ffc24a;
+  }
+  100% {
+    background: #f4efe6;
+  }
+}
+
+.killmarker {
+  --kill: #ff4a2e;
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 0;
+  height: 0;
+  opacity: 0;
+}
+
+.killmarker.critical {
+  --kill: #ffc24a;
+}
+
+.killmarker.on {
+  opacity: 1;
+}
+
+/* Four ticks, one on each diagonal. */
+.killmarker i {
+  position: absolute;
+  left: -2px;
+  top: -12px;
+  width: 4px;
+  height: 24px;
+  border-radius: 1px;
+  background: var(--kill);
+  box-shadow:
+    0 0 10px var(--kill),
+    0 0 2px rgba(0, 0, 0, 0.9);
+  opacity: 0;
+}
+
+.killmarker i:nth-child(1) {
+  --turn: 45deg;
+}
+
+.killmarker i:nth-child(2) {
+  --turn: 135deg;
+}
+
+.killmarker i:nth-child(3) {
+  --turn: 225deg;
+}
+
+.killmarker i:nth-child(4) {
+  --turn: 315deg;
+}
+
+.killmarker.on i {
+  animation: kill-tick 0.6s cubic-bezier(0.2, 1, 0.3, 1) forwards;
+}
+
+@keyframes kill-tick {
+  0% {
+    opacity: 1;
+    transform: rotate(var(--turn)) translateY(-6px) scaleY(0.3);
+  }
+  14% {
+    opacity: 1;
+    transform: rotate(var(--turn)) translateY(-38px) scaleY(1.3);
+  }
+  30% {
+    opacity: 1;
+    transform: rotate(var(--turn)) translateY(-30px) scaleY(1);
+  }
+  100% {
+    opacity: 0;
+    transform: rotate(var(--turn)) translateY(-44px) scaleY(0.6);
+  }
+}
+
+/* A shock ring off the point of aim. */
+.killmarker b {
+  position: absolute;
+  left: -24px;
+  top: -24px;
+  width: 48px;
+  height: 48px;
+  box-sizing: border-box;
+  border: 3px solid var(--kill);
+  border-radius: 50%;
+  opacity: 0;
+}
+
+.killmarker.on b {
+  animation: kill-ring 0.5s ease-out forwards;
+}
+
+@keyframes kill-ring {
+  0% {
+    opacity: 0.9;
+    transform: scale(0.3);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(2.3);
+  }
+}
+
+.killmarker span {
+  position: absolute;
+  left: 0;
+  top: 44px;
+  color: var(--kill);
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.36em;
+  text-indent: 0.36em;
+  white-space: nowrap;
+  text-shadow:
+    0 0 2px rgba(0, 0, 0, 1),
+    0 0 6px rgba(0, 0, 0, 0.95),
+    0 0 14px var(--kill);
+  opacity: 0;
+  transform: translateX(-50%);
+}
+
+.killmarker.on span {
+  animation: kill-label 0.95s ease-out forwards;
+}
+
+@keyframes kill-label {
+  0% {
+    opacity: 0;
+    transform: translateX(-50%) scale(1.9);
+  }
+  12% {
+    opacity: 1;
+    transform: translateX(-50%) scale(1);
+  }
+  65% {
+    opacity: 1;
+    transform: translateX(-50%) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translateX(-50%) translateY(9px) scale(0.95);
+  }
+}
+
 .hud-ammo {
   position: absolute;
   right: 34px;
@@ -224,6 +409,65 @@ body {
   font-weight: 400;
 }
 
+.hud-range {
+  position: absolute;
+  left: 34px;
+  bottom: 62px;
+  color: var(--dim);
+  font-size: 12px;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  text-shadow: 0 1px 6px rgba(0, 0, 0, 0.8);
+}
+
+.hud-range b {
+  margin: 0 14px 0 7px;
+  color: var(--ink);
+  font-size: 16px;
+  font-weight: 400;
+}
+
+.hud-damage {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+}
+
+.hud-damage span {
+  position: absolute;
+  color: #f4efe6;
+  font-size: 17px;
+  font-weight: 600;
+  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.95);
+  white-space: nowrap;
+  opacity: 0;
+  transform: translate(-50%, -50%);
+}
+
+.hud-damage span.critical {
+  color: var(--accent);
+  font-size: 23px;
+}
+
+.hud-damage span.on {
+  animation: damage 0.85s ease-out forwards;
+}
+
+@keyframes damage {
+  0% {
+    opacity: 1;
+    transform: translate(-50%, -50%) scale(1.3);
+  }
+  20% {
+    opacity: 1;
+    transform: translate(-50%, -110%) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-50%, -280%) scale(0.9);
+  }
+}
+
 .hud-panel {
   position: absolute;
   top: 22px;
@@ -252,4 +496,23 @@ body {
   color: var(--dim);
   font-size: 11px;
   letter-spacing: 0.08em;
+}
+
+.hud-prompt {
+  position: absolute;
+  left: 50%;
+  top: 58%;
+  transform: translateX(-50%);
+  padding: 6px 14px;
+  background: rgba(8, 7, 6, 0.55);
+  color: var(--ink);
+  font-size: 13px;
+  letter-spacing: 0.14em;
+  white-space: nowrap;
+  opacity: 0;
+  transition: opacity 0.18s ease;
+}
+
+.hud-prompt.on {
+  opacity: 1;
 }

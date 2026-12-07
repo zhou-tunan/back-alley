@@ -59,6 +59,11 @@ export function createPlayer(physics, camera, input, spawn) {
   let punchPitch = 0;
   let punchYaw = 0;
   let roll = 0;
+  // While a climb driver is set it owns the feet: the ladder moves the body along its rungs and the character
+  // controller is left out of it.
+  let climbDriver = null;
+  let lookCentre = 0;
+  let lookRange = 0;
   const lookRate = new THREE.Vector2();
 
   function setHeight(value) {
@@ -76,6 +81,14 @@ export function createPlayer(physics, camera, input, spawn) {
 
   function fixedUpdate(dt) {
     previous.copy(feet);
+
+    if (climbDriver) {
+      climbDriver(dt);
+      grounded = false;
+      horizontalSpeed = 0;
+      body.setNextKinematicTranslation({ x: feet.x, y: feet.y + height / 2, z: feet.z });
+      return;
+    }
 
     const wantCrouch = input.down('KeyC') || input.down('ControlLeft');
     if (wantCrouch && !crouching) {
@@ -153,6 +166,12 @@ export function createPlayer(physics, camera, input, spawn) {
     const sensitivity = PLAYER.sensitivity * (1 - 0.45 * aimAmount);
     yaw -= look.x * sensitivity;
     pitch = THREE.MathUtils.clamp(pitch - look.y * sensitivity, -1.5, 1.5);
+    if (climbDriver) {
+      // On the ladder the view stays on the rungs: it can swing a little either way but not turn away.
+      const offset = Math.atan2(Math.sin(yaw - lookCentre), Math.cos(yaw - lookCentre));
+      yaw = lookCentre + THREE.MathUtils.clamp(offset, -lookRange, lookRange);
+      pitch = THREE.MathUtils.clamp(pitch, -1.1, 1.1);
+    }
     lookRate.set(damp(lookRate.x, look.x / Math.max(dt, 1e-3), 18, dt), damp(lookRate.y, look.y / Math.max(dt, 1e-3), 18, dt));
 
     aimAmount = damp(aimAmount, aiming ? 1 : 0, 14, dt);
@@ -191,6 +210,35 @@ export function createPlayer(physics, camera, input, spawn) {
     fixedUpdate,
     update,
     on: (name, listener) => listeners[name].push(listener),
+    // Hand the feet over to a climb driver (or take them back with null). Leaving a climb keeps whatever
+    // velocity the driver left in `velocity`, so a jump off the ladder simply falls under gravity.
+    setClimb(driver) {
+      climbDriver = driver;
+      if (!driver) return;
+      if (crouching) {
+        crouching = false;
+        setHeight(PLAYER.height);
+      }
+      velocity.set(0, 0, 0);
+      grounded = false;
+      sprinting = false;
+      aiming = false;
+    },
+    get climbing() {
+      return climbDriver !== null;
+    },
+    // Hold the view around `centre` (yaw, radians) while climbing.
+    setLookCentre(centre, range) {
+      lookCentre = centre;
+      lookRange = range;
+    },
+    setYaw(value) {
+      yaw = value;
+    },
+    // Leave the ground without the controller snapping the capsule back down to it.
+    release() {
+      controller.disableSnapToGround();
+    },
     kick(pitchKick, yawKick) {
       punchPitch += pitchKick;
       punchYaw += yawKick;
