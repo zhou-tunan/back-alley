@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { FBXLoader } from 'three/addons/loaders/FBXLoader.js';
 import { HDRLoader } from 'three/addons/loaders/HDRLoader.js';
 
 const model = (id, res = '1k') => `/assets/models/${id}/${id}_${res}.gltf`;
@@ -94,6 +95,20 @@ export async function loadAssets(onProgress = () => {}) {
 
   jobs.push(track(hdrLoader.loadAsync(MANIFEST.hdri).then((texture) => (envMap = texture))));
 
+  // The first-person arms ship as FBX (rig only, no texture), with the skin texture beside it. They are kept
+  // out of `models` because the level builder treats every entry there as a kit of static parts.
+  let arms = null;
+  jobs.push(
+    track(
+      Promise.all([
+        new FBXLoader().loadAsync('/assets/models/fps_arms/fps_arms.fbx'),
+        loadTexture(textureLoader, '/assets/models/fps_arms/fps_arms_diffuse.png', { srgb: true, anisotropy: 4 }),
+      ]).then(([scene, map]) => {
+        arms = { scene, map };
+      }),
+    ),
+  );
+
   await Promise.all(jobs);
-  return { models, textures, envMap };
+  return { models, textures, envMap, arms };
 }

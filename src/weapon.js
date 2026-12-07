@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { WEAPON } from './config.js';
 import { canvasTexture } from './fx.js';
+import { createHands } from './hands.js';
 
 // Model space: muzzle +X, up +Y, right side +Z, metres, origin at the frame's node origin.
 const MAGAZINE_AXIS = new THREE.Vector3(-0.199, -0.98, 0).normalize();
@@ -101,6 +102,10 @@ export function createWeapon({ assets, camera, weaponCamera, physics, player, in
     material.fog = false;
     material.envMapIntensity = 1.6;
   }
+
+  // Arms are added after the gun's own material pass so they keep their skin material settings.
+  const hands = createHands({ assets });
+  model.add(hands.group);
 
   /* ---- muzzle flash ---- */
   const flashMaterial = new THREE.MeshBasicMaterial({
@@ -377,6 +382,7 @@ export function createWeapon({ assets, camera, weaponCamera, physics, player, in
     update,
     rig,
     gun,
+    hands,
     get ammo() {
       return ammo;
     },

@@ -37,8 +37,8 @@ function plateTexture() {
   });
 }
 
-// Things to shoot at: steel gongs on a bar across the alley, three more under the fire escape, glass bottles
-// on the barrier, and the work lamp hanging over the middle of the alley (shoot it and the light swings).
+// Things to shoot at: steel gongs under the fire escape, glass bottles on the barrier, and the work lamp hanging
+// over the middle of the alley (shoot it and the light swings).
 export function createTargets({ scene, physics, level, fx, audio, hud, lamps }) {
   const { RAPIER, world } = physics;
   const steel = new THREE.MeshStandardMaterial({ name: 'target_steel', color: 0x1b1d1f, metalness: 0.85, roughness: 0.5 });
@@ -107,11 +107,6 @@ export function createTargets({ scene, physics, level, fx, audio, hud, lamps }) 
     world.createImpulseJoint(RAPIER.JointData.spherical({ x: 0, y: 0, z: 0 }, { x: 0, y: 0, z: 0 }), physics.fixed, entry.body, true);
     gongs.push(entry);
   }
-
-  // Set A: a pipe across the alley, plates facing the far end.
-  const barA = new THREE.Vector3(0, 2.66, -4.3);
-  addBar(barA, 5.2, false);
-  for (const x of [-1.1, 0, 1.1]) addGong(new THREE.Vector3(x, barA.y, barA.z), 0);
 
   // Set B: a rail under the fire escape; each plate is turned to face where the player starts.
   const barB = new THREE.Vector3(1.86, 3.02, 4.6);
