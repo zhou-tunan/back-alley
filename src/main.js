@@ -118,14 +118,33 @@ async function boot() {
 
   let sensitivity = 1;
   let autoQuality = true;
+  // Texture filtering is compiled into every lit material, so it is applied by walking the scene when the
+  // preset changes. (The shadow filter is deliberately left alone: switching three.js between PCF and basic
+  // shadow maps at run time leaves the scene unlit, so every preset keeps the soft filter.)
+  function eachMaterial(visit) {
+    scene.traverse((object) => {
+      const materials = Array.isArray(object.material) ? object.material : object.material ? [object.material] : [];
+      for (const material of materials) visit(material);
+    });
+  }
+  function applyTextureQuality(anisotropy) {
+    eachMaterial((material) => {
+      for (const value of Object.values(material)) {
+        if (!value || !value.isTexture || value.anisotropy === anisotropy) continue;
+        value.anisotropy = anisotropy;
+        value.needsUpdate = true;
+      }
+    });
+  }
   function applyQuality(name) {
     pipeline.setQuality(name);
     environment.setQuality(pipeline.quality);
     fx.setRainCount(pipeline.quality.rain);
+    applyTextureQuality(pipeline.quality.anisotropy ?? 8);
     hud.setQuality(name);
   }
   const hud = createHud(hudRoot, {
-    qualities: Object.keys(QUALITY),
+    qualities: Object.entries(QUALITY).map(([value, preset]) => ({ value, label: preset.label })),
     quality: DEFAULT_QUALITY,
     sensitivity,
     onQuality(name) {
@@ -138,6 +157,8 @@ async function boot() {
     },
   });
   hudRoot.classList.add('paused');
+  // Bring the environment, textures and shadow filter in line with the preset the pipeline starts on.
+  applyQuality(DEFAULT_QUALITY);
 
   const targets = createTargets({ scene, physics, level, fx, audio, hud, lamps: environment.lamps });
   // The two things that answer F (the range's screens and ammo boxes, and the ladder) each write their own
@@ -248,11 +269,14 @@ async function boot() {
       // seconds, step the preset down. Choosing a preset by hand in the panel switches this off.
       const order = Object.keys(QUALITY);
       const index = order.indexOf(pipeline.qualityName);
-      if (autoQuality && index > 0 && pipeline.scale <= DYNAMIC_RES.minScale + 0.001 && fps < DYNAMIC_RES.targetFps * 0.8) {
+      const minScale = pipeline.quality.minScale ?? DYNAMIC_RES.minScale;
+      const targetFps = pipeline.quality.targetFps ?? DYNAMIC_RES.targetFps;
+      if (autoQuality && index > 0 && pipeline.scale <= minScale + 0.001 && fps < targetFps * 0.8) {
         slowTime += 0.5;
         if (slowTime >= 4) {
           slowTime = 0;
-          applyQuality(order[index - 1]);
+          // Far below target: go straight to the cheapest preset instead of walking down one step at a time.
+          applyQuality(fps < targetFps * 0.5 ? order[0] : order[index - 1]);
         }
       } else slowTime = 0;
     }

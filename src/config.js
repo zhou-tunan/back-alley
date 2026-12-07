@@ -1,4 +1,25 @@
+// Ordered from cheapest to most expensive: the auto-quality step-down walks this list, and the HUD lists
+// the presets in the same order. `targetFps` and `minScale` drive the dynamic resolution for that preset,
+// `shadowInterval` / `floodInterval` are how often a shadow map may be re-rendered (each refresh draws the
+// scene again), and `anisotropy` trades texture sharpness at grazing angles for fill rate.
 export const QUALITY = {
+  performance: {
+    label: 'Performance (60 fps)',
+    maxPixels: 1280 * 720,
+    ao: false,
+    aoSamples: 8,
+    aoHalfRes: true,
+    reflection: 0,
+    shadowSize: 512,
+    shadowInterval: 1.0,
+    floodInterval: 0.35,
+    rain: 1200,
+    smaa: false,
+    bloom: false,
+    anisotropy: 1,
+    targetFps: 60,
+    minScale: 0.4,
+  },
   low: {
     label: 'Low',
     maxPixels: 1280 * 720,
@@ -7,9 +28,14 @@ export const QUALITY = {
     aoHalfRes: true,
     reflection: 0,
     shadowSize: 1024,
+    shadowInterval: 0.5,
+    floodInterval: 0.2,
     rain: 2500,
     smaa: false,
     bloom: true,
+    anisotropy: 2,
+    targetFps: 30,
+    minScale: 0.5,
   },
   medium: {
     label: 'Medium',
@@ -19,9 +45,14 @@ export const QUALITY = {
     aoHalfRes: true,
     reflection: 0.5,
     shadowSize: 1024,
+    shadowInterval: 0.3,
+    floodInterval: 0.15,
     rain: 4500,
     smaa: true,
     bloom: true,
+    anisotropy: 4,
+    targetFps: 30,
+    minScale: 0.5,
   },
   high: {
     label: 'High',
@@ -31,9 +62,14 @@ export const QUALITY = {
     aoHalfRes: true,
     reflection: 0.5,
     shadowSize: 2048,
+    shadowInterval: 0.2,
+    floodInterval: 0.1,
     rain: 7000,
     smaa: true,
     bloom: true,
+    anisotropy: 8,
+    targetFps: 30,
+    minScale: 0.5,
   },
   ultra: {
     label: 'Ultra',
@@ -43,15 +79,20 @@ export const QUALITY = {
     aoHalfRes: false,
     reflection: 0.75,
     shadowSize: 2048,
+    shadowInterval: 0.2,
+    floodInterval: 0.1,
     rain: 9000,
     smaa: true,
     bloom: true,
+    anisotropy: 16,
+    targetFps: 30,
+    minScale: 0.5,
   },
 };
 
 export const DEFAULT_QUALITY = 'high';
 
-// Dynamic resolution: scale the internal render size between these bounds to hold the target frame time.
+// Fallbacks for presets that do not set their own dynamic-resolution bounds.
 export const DYNAMIC_RES = {
   minScale: 0.5,
   maxScale: 1,

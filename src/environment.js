@@ -216,6 +216,8 @@ export function setupEnvironment({ scene, renderer, assets, level, physics }) {
   let cursor = 0;
   let sinceRefresh = 0;
   let sinceFlood = 0;
+  let lampInterval = 0.2;
+  let floodInterval = 0.1;
   const fireBase = fire.intensity;
 
   return {
@@ -230,18 +232,21 @@ export function setupEnvironment({ scene, renderer, assets, level, physics }) {
     update(dt, elapsed, moving = false) {
       fire.intensity = fireBase * (0.82 + 0.12 * Math.sin(elapsed * 11.3) * Math.sin(elapsed * 7.1 + 1.3) + 0.1 * Math.sin(elapsed * 23.7));
       sinceRefresh += dt;
-      if (sinceRefresh >= 0.2 && physics.anyAwake()) {
+      if (sinceRefresh >= lampInterval && physics.anyAwake()) {
         sinceRefresh = 0;
         shadowLights[cursor++ % shadowLights.length].shadow.needsUpdate = true;
       }
       sinceFlood += dt;
-      if (sinceFlood >= 0.1 && (moving || physics.anyAwake())) {
+      if (sinceFlood >= floodInterval && (moving || physics.anyAwake())) {
         sinceFlood = 0;
         flood.shadow.needsUpdate = true;
       }
     },
 
     setQuality(quality) {
+      // Every shadow refresh draws the scene again, so the preset decides how often one may happen.
+      lampInterval = quality.shadowInterval ?? 0.2;
+      floodInterval = quality.floodInterval ?? 0.1;
       for (const light of shadowLights) {
         if (light.shadow.mapSize.x === quality.shadowSize) continue;
         light.shadow.mapSize.set(quality.shadowSize, quality.shadowSize);

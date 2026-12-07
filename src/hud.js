@@ -16,7 +16,7 @@ export function createHud(root, { qualities, quality, sensitivity, onQuality, on
     <div class="hud-prompt" data-prompt></div>
     <div class="hud-panel">
       <label>Quality
-        <select data-quality>${qualities.map((name) => `<option value="${name}"${name === quality ? ' selected' : ''}>${name}</option>`).join('')}</select>
+        <select data-quality>${qualities.map((preset) => `<option value="${preset.value}"${preset.value === quality ? ' selected' : ''}>${preset.label}</option>`).join('')}</select>
       </label>
       <label>Sensitivity
         <input type="range" min="0.3" max="3" step="0.05" value="${sensitivity}" data-sensitivity>

@@ -140,7 +140,11 @@ export function createPipeline(canvas, scene, camera, wetness) {
     for (const pass of postPasses) composer.removePass(pass);
     // A pass can hold one convolution effect, and a convolution effect reads the pass input rather than what
     // came before it. So the aberration goes first, on the raw HDR scene, and the grade follows it.
-    const effects = [chroma, exposure, bloom, toneMapping, grade, vignette];
+    // A disabled bloom is left out of the chain entirely: its mip blur still costs passes when it is only
+    // faded to zero.
+    const effects = quality.bloom
+      ? [chroma, exposure, bloom, toneMapping, grade, vignette]
+      : [chroma, exposure, toneMapping, grade, vignette];
     if (quality.smaa) {
       postPasses = [new EffectPass(camera, ...effects, encode), new EffectPass(camera, new SMAAEffect({ preset: SMAAPreset.MEDIUM }), noise)];
       postPasses[1].fullscreenMaterial.encodeOutput = false; // already display-encoded by the pass before
@@ -175,6 +179,8 @@ export function createPipeline(canvas, scene, camera, wetness) {
     aoPass.configuration.aoSamples = quality.aoSamples;
     aoPass.configuration.halfRes = quality.aoHalfRes;
     bloom.blendMode.opacity.value = quality.bloom ? 0.85 : 0;
+    // A preset may allow a lower internal resolution than the one in use; never the other way round.
+    scale = Math.max(scale, quality.minScale ?? DYNAMIC_RES.minScale);
     buildPostPasses();
     resize();
   }
@@ -189,8 +195,10 @@ export function createPipeline(canvas, scene, camera, wetness) {
     const fps = sampleFrames / sampleTime;
     sampleTime = 0;
     sampleFrames = 0;
-    const next = fps < DYNAMIC_RES.targetFps * 0.93 ? scale - DYNAMIC_RES.step : fps > DYNAMIC_RES.targetFps * 1.25 ? scale + DYNAMIC_RES.step : scale;
-    const clamped = THREE.MathUtils.clamp(next, DYNAMIC_RES.minScale, DYNAMIC_RES.maxScale);
+    const target = quality.targetFps ?? DYNAMIC_RES.targetFps;
+    const minScale = quality.minScale ?? DYNAMIC_RES.minScale;
+    const next = fps < target * 0.93 ? scale - DYNAMIC_RES.step : fps > target * 1.25 ? scale + DYNAMIC_RES.step : scale;
+    const clamped = THREE.MathUtils.clamp(next, minScale, DYNAMIC_RES.maxScale);
     if (clamped !== scale) {
       scale = clamped;
       resize();

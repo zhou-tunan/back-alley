@@ -63,6 +63,24 @@ function loadTexture(loader, url, { srgb = false, anisotropy = 8 } = {}) {
   });
 }
 
+// A transmissive material makes three.js render every opaque object a second time, into a transmission
+// buffer, on every frame. Three wine bottles were costing half the frame's geometry that way, so glass in
+// the kits becomes ordinary alpha-blended glass: same silhouette and reflections, no extra scene pass.
+function dropTransmission(root) {
+  root.traverse((object) => {
+    const material = object.material;
+    if (!material || !material.transmission) return;
+    const { r, g, b } = material.color;
+    const luma = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    material.transmission = 0;
+    material.thickness = 0;
+    material.transparent = true;
+    material.depthWrite = false;
+    material.opacity = THREE.MathUtils.clamp(0.3 + (1 - luma) * 0.55, 0.3, 0.85);
+    material.needsUpdate = true;
+  });
+}
+
 // Loading is tuned for slow or flaky links (the published build is about 95 MB of assets): only a few jobs run
 // at a time so the connection is not split across dozens of half-finished requests, every attempt has a
 // deadline so a stalled request cannot hang the whole load for ever, and a failed attempt is retried before
@@ -121,7 +139,14 @@ export async function loadAssets(onProgress = () => {}) {
   const jobs = [];
 
   for (const [id, url] of Object.entries(MANIFEST.models)) {
-    jobs.push({ label: url, start: () => gltfLoader.loadAsync(url), apply: (gltf) => (models[id] = gltf.scene) });
+    jobs.push({
+      label: url,
+      start: () => gltfLoader.loadAsync(url),
+      apply: (gltf) => {
+        dropTransmission(gltf.scene);
+        models[id] = gltf.scene;
+      },
+    });
   }
 
   for (const [id, spec] of Object.entries(MANIFEST.textures)) {
