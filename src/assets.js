@@ -63,6 +63,49 @@ function loadTexture(loader, url, { srgb = false, anisotropy = 8 } = {}) {
   });
 }
 
+// Loading is tuned for slow or flaky links (the published build is about 95 MB of assets): only a few jobs run
+// at a time so the connection is not split across dozens of half-finished requests, every attempt has a
+// deadline so a stalled request cannot hang the whole load for ever, and a failed attempt is retried before
+// the load gives up. A deadline is generous because a large file on a slow link legitimately takes minutes.
+const CONCURRENCY = 6;
+const ATTEMPT_TIMEOUT = 180_000;
+const ATTEMPTS = 3;
+
+const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+function withDeadline(promise, ms, label) {
+  let timer;
+  const deadline = new Promise((_, reject) => {
+    timer = setTimeout(() => reject(new Error(`timed out after ${Math.round(ms / 1000)}s`)), ms);
+  });
+  return Promise.race([promise, deadline]).finally(() => clearTimeout(timer));
+}
+
+async function withRetry(label, start) {
+  let lastError;
+  for (let attempt = 1; attempt <= ATTEMPTS; attempt += 1) {
+    try {
+      return await withDeadline(start(), ATTEMPT_TIMEOUT, label);
+    } catch (error) {
+      lastError = error;
+      if (attempt < ATTEMPTS) await delay(1000 * attempt);
+    }
+  }
+  throw new Error(`${label}: ${lastError?.message ?? lastError}`);
+}
+
+async function runPool(jobs, worker, concurrency) {
+  let next = 0;
+  const runners = Array.from({ length: Math.min(concurrency, jobs.length) }, async () => {
+    while (next < jobs.length) {
+      const job = jobs[next];
+      next += 1;
+      await worker(job);
+    }
+  });
+  await Promise.all(runners);
+}
+
 export async function loadAssets(onProgress = () => {}) {
   const gltfLoader = new GLTFLoader();
   const textureLoader = new THREE.TextureLoader();
@@ -71,55 +114,80 @@ export async function loadAssets(onProgress = () => {}) {
   const models = {};
   const textures = {};
   let envMap = null;
+  let arms = null;
+  let dummy = null;
+
+  // Every job is { label, start, apply }: `start` must create a fresh request so a retry is a real retry.
   const jobs = [];
-  let done = 0;
-  const track = (promise) =>
-    promise.then((value) => {
-      done += 1;
-      onProgress(done / jobs.length);
-      return value;
-    });
 
   for (const [id, url] of Object.entries(MANIFEST.models)) {
-    jobs.push(track(gltfLoader.loadAsync(url).then((gltf) => (models[id] = gltf.scene))));
+    jobs.push({ label: url, start: () => gltfLoader.loadAsync(url), apply: (gltf) => (models[id] = gltf.scene) });
   }
 
   for (const [id, spec] of Object.entries(MANIFEST.textures)) {
     textures[id] = {};
     for (const map of spec.maps) {
       const url = asset(`assets/textures/${id}/${id}_${map}_${spec.res}.jpg`);
-      jobs.push(
-        track(
-          loadTexture(textureLoader, url, { srgb: map === 'Diffuse' }).then(
-            (texture) => (textures[id][map] = texture),
-          ),
-        ),
-      );
+      jobs.push({
+        label: url,
+        start: () => loadTexture(textureLoader, url, { srgb: map === 'Diffuse' }),
+        apply: (texture) => (textures[id][map] = texture),
+      });
     }
   }
 
-  jobs.push(track(hdrLoader.loadAsync(MANIFEST.hdri).then((texture) => (envMap = texture))));
+  jobs.push({
+    label: MANIFEST.hdri,
+    start: () => hdrLoader.loadAsync(MANIFEST.hdri),
+    apply: (texture) => (envMap = texture),
+  });
 
   // The first-person arms ship as FBX (rig only, no texture), with the skin texture beside it. They are kept
   // out of `models` because the level builder treats every entry there as a kit of static parts.
-  let arms = null;
-  jobs.push(
-    track(
+  const armsUrl = asset('assets/models/fps_arms/fps_arms.fbx');
+  const armsMapUrl = asset('assets/models/fps_arms/fps_arms_diffuse.png');
+  jobs.push({
+    label: armsUrl,
+    start: () =>
       Promise.all([
-        new FBXLoader().loadAsync(asset('assets/models/fps_arms/fps_arms.fbx')),
-        loadTexture(textureLoader, asset('assets/models/fps_arms/fps_arms_diffuse.png'), { srgb: true, anisotropy: 4 }),
-      ]).then(([scene, map]) => {
-        arms = { scene, map };
-      }),
-    ),
-  );
+        new FBXLoader().loadAsync(armsUrl),
+        loadTexture(textureLoader, armsMapUrl, { srgb: true, anisotropy: 4 }),
+      ]),
+    apply: ([scene, map]) => {
+      arms = { scene, map };
+    },
+  });
 
   // The range dummy: one CC0 mannequin - Mint's "Male Display Mannequin"
   // (https://mint.gg/free-3d-models/male-display-mannequin), split into body and base and simplified offline.
   // Kept out of `models` because the level builder treats every entry there as a kit of static parts.
-  let dummy = null;
-  jobs.push(track(gltfLoader.loadAsync(asset('assets/models/dummy/dummy.glb')).then((gltf) => (dummy = gltf.scene))));
+  const dummyUrl = asset('assets/models/dummy/dummy.glb');
+  jobs.push({
+    label: dummyUrl,
+    start: () => gltfLoader.loadAsync(dummyUrl),
+    apply: (gltf) => (dummy = gltf.scene),
+  });
 
-  await Promise.all(jobs);
+  const total = jobs.length;
+  let done = 0;
+  const pending = new Set();
+  const report = () => onProgress(done / total, { done, total, pending: [...pending] });
+
+  await runPool(
+    jobs,
+    async (job) => {
+      pending.add(job.label);
+      report();
+      try {
+        job.apply(await withRetry(job.label, job.start));
+      } finally {
+        pending.delete(job.label);
+        done += 1;
+        report();
+      }
+    },
+    CONCURRENCY,
+  );
+
   return { models, textures, envMap, arms, dummy };
 }

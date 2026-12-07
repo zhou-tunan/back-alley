@@ -61,12 +61,33 @@ function fail(error) {
   console.error(error);
   status.textContent = `Could not start: ${error?.message ?? error}`;
   status.style.color = '#e0705a';
+  // A failed start is almost always a dropped or timed-out request, so offer a plain reload instead of
+  // leaving a dead screen.
+  startButton.hidden = false;
+  startButton.textContent = 'Retry';
+  startButton.onclick = () => location.reload();
 }
 
 async function boot() {
-  const assets = await loadAssets((progress) => {
-    fill.style.width = `${Math.round(progress * 100)}%`;
-  });
+  const loadStarted = performance.now();
+  let progress = { done: 0, total: 0 };
+  const showProgress = () => {
+    const seconds = Math.round((performance.now() - loadStarted) / 1000);
+    const slow = seconds >= 20 ? ' Slow connection - still loading.' : '';
+    status.textContent = `Loading ${progress.done}/${progress.total} assets - ${seconds}s.${slow}`;
+  };
+  // The counter ticks even while no request finishes, so a slow link never looks like a frozen page.
+  const ticker = setInterval(showProgress, 1000);
+  let assets;
+  try {
+    assets = await loadAssets((fraction, info) => {
+      progress = info;
+      fill.style.width = `${Math.round(fraction * 100)}%`;
+      showProgress();
+    });
+  } finally {
+    clearInterval(ticker);
+  }
   status.textContent = 'Building the alley…';
   await nextFrame();
 
