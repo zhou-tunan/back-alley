@@ -29,6 +29,12 @@ const nextFrame = () => new Promise((resolve) => requestAnimationFrame(() => res
 
 // Runtime errors after start-up would otherwise only reach the console, behind a black screen.
 const shownErrors = new Set();
+// The banner is a heads-up, not a permanent overlay: it fades out on its own this long after the last message.
+const BANNER_SECONDS = 8;
+let bannerTimer = 0;
+function hideError() {
+  element('error-banner')?.classList.add('hidden');
+}
 function showError(message) {
   const text = String(message);
   if (shownErrors.has(text)) return;
@@ -40,6 +46,12 @@ function showError(message) {
     document.body.appendChild(banner);
   }
   banner.textContent = [...shownErrors].slice(-4).join('\n\n');
+  banner.classList.remove('hidden');
+  clearTimeout(bannerTimer);
+  bannerTimer = setTimeout(() => {
+    shownErrors.clear();
+    hideError();
+  }, BANNER_SECONDS * 1000);
 }
 window.addEventListener('error', (event) => {
   showError(`${event.message}\n${event.filename?.split('/').pop() ?? ''}:${event.lineno}:${event.colno}`);
@@ -109,6 +121,26 @@ async function boot() {
   });
 
   const pipeline = createPipeline(canvas, scene, camera, wetness);
+  // A lost graphics context (a driver reset on a weak or overheating GPU) leaves a black canvas. The pipeline
+  // stops drawing until the context is back; a reload then puts everything else back in place.
+  pipeline.onContextChange((lost) => {
+    if (lost) {
+      showError('The graphics context was lost (the GPU driver reset). Waiting for it to come back.');
+      return;
+    }
+    let reloaded = false;
+    try {
+      reloaded = sessionStorage.getItem('back-alley-recovered') === '1';
+      sessionStorage.setItem('back-alley-recovered', '1');
+    } catch {
+      // storage unavailable: fall through and reload once
+    }
+    if (reloaded) {
+      showError('The graphics context was lost again. Reload the page to continue.');
+      return;
+    }
+    location.reload();
+  });
   const physics = await createPhysics(level);
   const environment = setupEnvironment({ scene, renderer: pipeline.renderer, assets, level, physics });
   const fx = createFx(scene, physics, environment.lamps, level.materials);
@@ -265,13 +297,15 @@ async function boot() {
       fpsTime = 0;
       fpsFrames = 0;
 
-      // Integrated graphics: if even the smallest internal resolution cannot hold the frame rate for a few
-      // seconds, step the preset down. Choosing a preset by hand in the panel switches this off.
+      // Integrated graphics: if the frame rate stays far below the target for a few seconds, step the preset
+      // down. The resolution has to be at its floor first, unless the frame rate is less than half the target,
+      // in which case waiting for the floor only wastes time. Choosing a preset by hand switches this off.
       const order = Object.keys(QUALITY);
       const index = order.indexOf(pipeline.qualityName);
       const minScale = pipeline.quality.minScale ?? DYNAMIC_RES.minScale;
       const targetFps = pipeline.quality.targetFps ?? DYNAMIC_RES.targetFps;
-      if (autoQuality && index > 0 && pipeline.scale <= minScale + 0.001 && fps < targetFps * 0.8) {
+      const floored = pipeline.scale <= minScale + 0.001;
+      if (autoQuality && index > 0 && fps < targetFps * 0.8 && (floored || fps < targetFps * 0.5)) {
         slowTime += 0.5;
         if (slowTime >= 4) {
           slowTime = 0;

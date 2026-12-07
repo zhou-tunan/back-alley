@@ -112,6 +112,11 @@ body {
   font: 12px/1.45 Consolas, 'Courier New', monospace;
   white-space: pre-wrap;
   pointer-events: none;
+  transition: opacity 0.6s ease;
+}
+
+#error-banner.hidden {
+  opacity: 0;
 }
 
 #hud {

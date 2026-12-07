@@ -135,6 +135,10 @@ export function createPipeline(canvas, scene, camera, wetness) {
   let postPasses = [];
   let scale = 1;
   let pixelHeight = 1;
+  let sizeDirty = true;
+  let appliedWidth = 0;
+  let appliedHeight = 0;
+  let appliedAspect = 0;
 
   function buildPostPasses() {
     for (const pass of postPasses) composer.removePass(pass);
@@ -154,20 +158,36 @@ export function createPipeline(canvas, scene, camera, wetness) {
     for (const pass of postPasses) composer.addPass(pass);
   }
 
-  function resize() {
+  // Changing the size of the canvas clears its drawing buffer. A resize that lands after a frame has been
+  // drawn therefore presents that frame as a black screen, so a resize is only recorded here and applied at
+  // the start of the next frame, right before the scene is drawn over the cleared buffer.
+  function requestResize() {
+    sizeDirty = true;
+  }
+
+  function applySize() {
+    if (!sizeDirty) return;
+    sizeDirty = false;
     const width = window.innerWidth;
     const height = window.innerHeight;
     const cap = Math.sqrt(quality.maxPixels / (width * height));
     const factor = Math.min(1, cap) * scale;
     const renderWidth = Math.max(2, Math.round(width * factor));
     const renderHeight = Math.max(2, Math.round(height * factor));
+    if (width / height !== appliedAspect) {
+      appliedAspect = width / height;
+      camera.aspect = appliedAspect;
+      camera.updateProjectionMatrix();
+      weaponCamera.aspect = appliedAspect;
+      weaponCamera.updateProjectionMatrix();
+    }
+    // Nothing to reallocate: leave the canvas (and the frame in it) alone.
+    if (renderWidth === appliedWidth && renderHeight === appliedHeight) return;
+    appliedWidth = renderWidth;
+    appliedHeight = renderHeight;
     pixelHeight = renderHeight;
     renderer.setSize(renderWidth, renderHeight, false);
     composer.setSize(renderWidth, renderHeight, false);
-    camera.aspect = width / height;
-    camera.updateProjectionMatrix();
-    weaponCamera.aspect = width / height;
-    weaponCamera.updateProjectionMatrix();
     if (quality.reflection > 0) reflection.setSize(renderWidth * quality.reflection, renderHeight * quality.reflection);
   }
 
@@ -182,13 +202,34 @@ export function createPipeline(canvas, scene, camera, wetness) {
     // A preset may allow a lower internal resolution than the one in use; never the other way round.
     scale = Math.max(scale, quality.minScale ?? DYNAMIC_RES.minScale);
     buildPostPasses();
-    resize();
+    requestResize();
+    // The new chain compiles and the shadow maps are rebuilt over the next frames; those frames say nothing
+    // about the steady frame rate.
+    sincePreset = 0;
+    sampleTime = 0;
+    sampleFrames = 0;
+    slowSamples = 0;
+    fastSamples = 0;
   }
 
-  // Dynamic resolution: nudge the internal render size to hold the target frame rate.
+  // Dynamic resolution: nudge the internal render size to hold the target frame rate. Every change
+  // reallocates the whole chain, so it is rate limited: a step down needs two slow samples in a row, a step
+  // up several fast ones, and a step up that has to be taken back soon after makes the next one wait longer.
+  const ADAPT = { downAfter: 2, upAfter: 4, upAfterMax: 16, settle: 1.5, downCooldown: 1, upCooldown: 2 };
   let sampleTime = 0;
   let sampleFrames = 0;
+  let slowSamples = 0;
+  let fastSamples = 0;
+  let sinceChange = 0;
+  let sincePreset = 0;
+  let sinceUp = Infinity;
+  let upNeeded = ADAPT.upAfter;
+
   function adapt(dt) {
+    sinceChange += dt;
+    sincePreset += dt;
+    sinceUp += dt;
+    if (sincePreset < ADAPT.settle) return;
     sampleTime += dt;
     sampleFrames += 1;
     if (sampleTime < DYNAMIC_RES.interval) return;
@@ -197,15 +238,54 @@ export function createPipeline(canvas, scene, camera, wetness) {
     sampleFrames = 0;
     const target = quality.targetFps ?? DYNAMIC_RES.targetFps;
     const minScale = quality.minScale ?? DYNAMIC_RES.minScale;
-    const next = fps < target * 0.93 ? scale - DYNAMIC_RES.step : fps > target * 1.25 ? scale + DYNAMIC_RES.step : scale;
-    const clamped = THREE.MathUtils.clamp(next, minScale, DYNAMIC_RES.maxScale);
-    if (clamped !== scale) {
-      scale = clamped;
-      resize();
+    if (fps < target * 0.93) {
+      slowSamples += 1;
+      fastSamples = 0;
+    } else if (fps > target * 1.25) {
+      fastSamples += 1;
+      slowSamples = 0;
+    } else {
+      slowSamples = 0;
+      fastSamples = 0;
     }
+
+    let next = scale;
+    if (slowSamples >= ADAPT.downAfter && sinceChange >= ADAPT.downCooldown && scale > minScale) {
+      // Far below the target the small step would take ages to arrive; take three at once.
+      next = scale - (fps < target * 0.6 ? DYNAMIC_RES.step * 3 : DYNAMIC_RES.step);
+      slowSamples = 0;
+      // The last step up did not hold: make the next one wait twice as long (up to a limit).
+      if (sinceUp < 10) upNeeded = Math.min(upNeeded * 2, ADAPT.upAfterMax);
+      sinceUp = Infinity;
+    } else if (fastSamples >= upNeeded && sinceChange >= ADAPT.upCooldown && scale < DYNAMIC_RES.maxScale) {
+      next = scale + DYNAMIC_RES.step;
+      fastSamples = 0;
+      sinceUp = 0;
+    }
+    const clamped = THREE.MathUtils.clamp(next, minScale, DYNAMIC_RES.maxScale);
+    if (clamped === scale) return;
+    scale = clamped;
+    sinceChange = 0;
+    requestResize();
   }
 
+  // A lost context (a driver reset on a weak or overheating GPU) leaves a black canvas. three.js rebuilds
+  // its own state when the context comes back; the game is told so it can recover.
+  let contextLost = false;
+  const contextListeners = [];
+  canvas.addEventListener('webglcontextlost', (event) => {
+    event.preventDefault();
+    contextLost = true;
+    for (const listener of contextListeners) listener(true);
+  });
+  canvas.addEventListener('webglcontextrestored', () => {
+    contextLost = false;
+    for (const listener of contextListeners) listener(false);
+  });
+
   function render(dt, hiddenInReflection = []) {
+    if (contextLost) return;
+    applySize(); // before anything is drawn, so the cleared canvas is covered by this very frame
     renderer.info.reset();
     renderer.shadowMap.needsUpdate = true; // opens the gate; lights with shadow.autoUpdate = false still skip
     camera.updateMatrixWorld();
@@ -222,8 +302,8 @@ export function createPipeline(canvas, scene, camera, wetness) {
   }
 
   buildPostPasses();
-  resize();
-  window.addEventListener('resize', resize);
+  requestResize();
+  window.addEventListener('resize', requestResize);
 
   return {
     renderer,
@@ -232,8 +312,14 @@ export function createPipeline(canvas, scene, camera, wetness) {
     aoPass,
     exposure,
     render,
-    resize,
+    resize: requestResize,
     setQuality,
+    onContextChange(listener) {
+      contextListeners.push(listener);
+    },
+    get contextLost() {
+      return contextLost;
+    },
     get quality() {
       return quality;
     },
